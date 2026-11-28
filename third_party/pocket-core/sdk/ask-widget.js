@@ -6,6 +6,8 @@
 // conventions here, and one call to say what needs the person:
 //   pocketApp.report({ count, status, items, open })  - Activity, the badge (no-op outside the hub)
 //   pocketApp.handle({ navigate, toggleSidebar })      - the app's own ways, when the defaults don't fit
+//   pocketApp.onEvent(fn) → unsubscribe                 - the web Hub says one of this app's events happened:
+//                                                         a cue to refresh from your own API, never data
 if (!window.pocketApp) {
  const hub = window.pocketHub;
  const sidebarButton = () => [...document.querySelectorAll('[aria-label="Hide the sidebar"],[aria-label="Show the sidebar"]')].find(b => b.getClientRects().length);
@@ -29,6 +31,15 @@ if (!window.pocketApp) {
   toggleSidebar: () => { const b = sidebarButton(); if (!b) return false; b.click(); return true },
  };
  let own = {};
+ // The web Hub shows apps in frames and talks with postMessage (Hub docs/widgets.md "Live events").
+ const framed = !hub && window.parent !== window;
+ const listeners = new Set();
+ if (framed) addEventListener('message', e => {
+  if (e.source !== window.parent || e.data?.type !== 'pocket-hub:event' || !e.data.event) return;
+  const ev = e.data.event;
+  const safe = Object.freeze({ id: ev.id, topic: String(ev.topic || ''), subject: String(ev.subject || ''), created_at: String(ev.created_at || '') });
+  for (const fn of listeners) { try { fn(safe) } catch {} }
+ });
  const register = () => hub?.handle?.({ navigate: u => (own.navigate || defaults.navigate)(u), toggleSidebar: () => (own.toggleSidebar || defaults.toggleSidebar)() });
  register();
  window.pocketApp = Object.freeze({
@@ -38,10 +49,20 @@ if (!window.pocketApp) {
   // items: [{ id, title, detail, state: 'needs-you'|'working'|'failed'|'unread'|'done'|'info', url, at }];
   // open(id): show that item without a reload.
   report({ count, status, items, open } = {}) {
-   if (count !== undefined) { const n = Number(count) || 0; try { n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.() } catch {} }
+   if (count !== undefined) {
+    const n = Number(count) || 0;
+    try { n ? navigator.setAppBadge?.(n) : navigator.clearAppBadge?.() } catch {}
+    // a number only: the web Hub checks the sender (its tab's frame and the app's origin)
+    if (framed) try { window.parent.postMessage({ type: 'pocket-app:report', count: n }, '*') } catch {}
+   }
    if (!hub) return;
    if (status !== undefined) hub.setStatus?.(status || null);
    if (items !== undefined) hub.setItems?.(Array.isArray(items) ? items : [], typeof open === 'function' ? open : undefined);
+  },
+  onEvent(fn) {
+   if (typeof fn !== 'function') return () => {};
+   listeners.add(fn);
+   return () => listeners.delete(fn);
   },
  });
  window.dispatchEvent(new Event('pocket-app-ready'));

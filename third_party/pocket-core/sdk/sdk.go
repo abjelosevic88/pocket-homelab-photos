@@ -69,7 +69,14 @@ type Manifest struct {
 	// (docs/capabilities.md): search, day, widget, capture. Register adds the
 	// pocket:* offers.
 	Capabilities
+	// SDK is the SDK release the app was built with (SDKVersion); Register
+	// fills it in so Core's fleet view can tell which apps run an older copy.
+	SDK string `json:"sdk,omitempty"`
 }
+
+// SDKVersion names this copy of the SDK. Bump it (date form) whenever the
+// SDK changes behaviour, so Core can show which apps still run an older copy.
+const SDKVersion = "2026.11.28"
 
 // ServiceUse asks Core for people's way into a third-party service, by its
 // catalog type; Core shows it as a link the admin and each person can switch off.
@@ -196,6 +203,12 @@ type Options struct {
 	// ServiceStale (default 15 min) so a Core restart doesn't stop the apps.
 	ServiceCache time.Duration
 	ServiceStale time.Duration
+	// SessionGrace keeps a Core session working while Core itself can't be
+	// reached (restart, update): ValidateSession accepts a session Core called
+	// active within this window (default 2 min; negative = fail closed at once).
+	// Core is still asked on every request, so a revocation it answers takes
+	// effect immediately; only an unreachable Core falls back to the window.
+	SessionGrace time.Duration
 	// OIDCFile persists the relying-party client Core creates for the app
 	// (issuer, client id, secret) so sign-in needs no configuration. Defaults
 	// to TokenFile + ".oidc.json" when TokenFile is set.
@@ -219,6 +232,7 @@ type Client struct {
 	oidc       OIDCClient
 	cache      map[string]cached
 	svc        map[string]svcCached
+	sessOK     map[string]time.Time
 	identityMu sync.Mutex
 	startOnce  sync.Once
 	initOnce   sync.Once
@@ -238,7 +252,7 @@ type cached struct {
 
 // New creates a client. An empty base URL yields a client whose calls return ErrNotConfigured.
 func New(baseURL string, opts Options) *Client {
-	c := &Client{base: strings.TrimRight(baseURL, "/"), opts: opts, http: opts.HTTP, token: opts.Token, cache: map[string]cached{}, svc: map[string]svcCached{}, outboxWake: make(chan struct{}, 1)}
+	c := &Client{base: strings.TrimRight(baseURL, "/"), opts: opts, http: opts.HTTP, token: opts.Token, cache: map[string]cached{}, svc: map[string]svcCached{}, sessOK: map[string]time.Time{}, outboxWake: make(chan struct{}, 1)}
 	if c.http == nil {
 		c.http = &http.Client{Timeout: 15 * time.Second}
 	}
@@ -250,6 +264,9 @@ func New(baseURL string, opts Options) *Client {
 	}
 	if c.opts.ServiceStale == 0 {
 		c.opts.ServiceStale = 15 * time.Minute
+	}
+	if c.opts.SessionGrace == 0 {
+		c.opts.SessionGrace = 2 * time.Minute
 	}
 	if c.token == "" && opts.TokenFile != "" {
 		if b, err := os.ReadFile(opts.TokenFile); err == nil {
@@ -364,6 +381,7 @@ func (c *Client) Register(ctx context.Context, registrationKey string, m Manifes
 
 	addPortableOffers(&m)
 	addCapabilityOffers(&m)
+	m.SDK = SDKVersion
 
 	auth := c.Token()
 	if auth == "" {
