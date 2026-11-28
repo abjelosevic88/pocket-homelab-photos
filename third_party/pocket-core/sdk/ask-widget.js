@@ -8,6 +8,7 @@
 //   pocketApp.handle({ navigate, toggleSidebar })      - the app's own ways, when the defaults don't fit
 //   pocketApp.onEvent(fn) → unsubscribe                 - the web Hub says one of this app's events happened:
 //                                                         a cue to refresh from your own API, never data
+//   pocketApp.pick({ accept, multiple }) → Promise       - Core's "Attach from Pocket" picker (docs/attach.md)
 if (!window.pocketApp) {
  const hub = window.pocketHub;
  const sidebarButton = () => [...document.querySelectorAll('[aria-label="Hide the sidebar"],[aria-label="Show the sidebar"]')].find(b => b.getClientRects().length);
@@ -42,6 +43,50 @@ if (!window.pocketApp) {
  });
  const register = () => hub?.handle?.({ navigate: u => (own.navigate || defaults.navigate)(u), toggleSidebar: () => (own.toggleSidebar || defaults.toggleSidebar)() });
  register();
+ let picking = null;
+ function pickFromPocket(o) {
+  if (picking) return picking;
+  const core = new URL(config.core);
+  const dark = document.documentElement.dataset.theme === 'dark' || document.documentElement.classList.contains('dark');
+  const wrap = document.createElement('div');
+  wrap.setAttribute('role', 'dialog');
+  wrap.setAttribute('aria-label', 'Attach from Pocket');
+  wrap.style.cssText = 'position:fixed;inset:0;z-index:2147483001;background:#0006;display:flex;align-items:center;justify-content:center';
+  const frame = document.createElement('iframe');
+  frame.title = 'Attach from Pocket';
+  frame.referrerPolicy = 'no-referrer';
+  const small = matchMedia('(max-width:650px)').matches;
+  frame.style.cssText = small ? 'position:fixed;left:0;right:0;bottom:0;width:100vw;height:min(88dvh,820px);border:0;border-radius:18px 18px 0 0;background:#fff'
+                              : 'width:min(560px,calc(100vw - 32px));height:min(640px,calc(100dvh - 48px));border:0;border-radius:18px;box-shadow:0 12px 64px #0005;background:#fff';
+  const accept = Array.isArray(o.accept) ? o.accept.map(String).slice(0, 20) : [];
+  frame.src = core.origin + core.pathname.replace(/\/$/, '') + '/pick#' + encodeURIComponent(JSON.stringify({ app: config.app, origin: location.origin, accept, multiple: !!o.multiple, title: o.title ? String(o.title) : '', dark }));
+  wrap.append(frame);
+  const before = document.activeElement;
+  picking = new Promise(resolve => {
+   const done = items => {
+    removeEventListener('message', onMsg);
+    removeEventListener('keydown', onKey, true);
+    wrap.remove();
+    picking = null;
+    try { before?.focus?.() } catch {}
+    resolve(items);
+   };
+   const onMsg = e => {
+    if (e.origin !== core.origin || e.source !== frame.contentWindow) return;
+    if (e.data?.type === 'pocket-pick-close') done([]);
+    if (e.data?.type === 'pocket-pick' && Array.isArray(e.data.items)) done(e.data.items.slice(0, 50).filter(i => i && typeof i.uri === 'string' && i.uri.startsWith('pocket://')).map(i => Object.freeze({
+     uri: i.uri, app: String(i.app || ''), app_name: String(i.app_name || ''), kind: String(i.kind || ''), id: String(i.id || ''),
+     title: String(i.title || ''), mime: String(i.mime || ''), size: Number(i.size) || 0, url: /^https?:\/\//.test(i.url || '') ? i.url : '' })));
+   };
+   const onKey = e => { if (e.key === 'Escape') { e.stopPropagation(); done([]) } };
+   wrap.addEventListener('click', e => { if (e.target === wrap) done([]) });
+   addEventListener('message', onMsg);
+   addEventListener('keydown', onKey, true);
+  });
+  document.body.append(wrap);
+  frame.focus();
+  return picking;
+ }
  window.pocketApp = Object.freeze({
   inHub: !!hub,
   handle(h) { own = h && typeof h === 'object' ? h : {}; register() },
@@ -64,6 +109,10 @@ if (!window.pocketApp) {
    listeners.add(fn);
    return () => listeners.delete(fn);
   },
+  // "Attach from Pocket": Core's picker over the page. Resolves to the picked files
+  // ([{ uri, app, app_name, kind, id, title, mime, size, url }]) or [] when closed.
+  // accept: ['image/*', 'application/pdf']; multiple: several at once; title: the heading.
+  pick({ accept, multiple, title } = {}) { return pickFromPocket({ accept, multiple, title }) },
  });
  window.dispatchEvent(new Event('pocket-app-ready'));
 }

@@ -122,6 +122,9 @@ The same [docker-compose.yml](docker-compose.yml) does both: the bundled Immich 
   shows the photos and videos you took on a day, and Pocket Hub shows *On this day*: the earlier years with
   photos from today's date. Each one asks for the person in front of it only, through that person's own
   Immich, and can read nothing else here; someone without a library simply gets nothing.
+- Attach a photo or video to a note, a task or anything else in another Pocket app with *Attach from Pocket*:
+  it is kept there by its address (`pocket://photos/photo/<id>`), nothing is copied. Open the photo's details
+  (or an album) and *Linked from* shows what points to it.
 
 ## Ask AI about a photo
 

@@ -10,6 +10,7 @@ import { Confirm, errMsg, useToast } from './ui'
 import { usePanZoom } from './usePanZoom'
 import { PhotoAskButton } from './PhotoAskButton'
 import { useApp } from '../lib/app-context'
+import { LinkedFrom } from '../pocket-ui/LinkedFrom'
 
 const RATINGS = [{ value: 0, label: 'Unrated' }, ...[1, 2, 3, 4, 5].map(n => ({ value: n, label: '★'.repeat(n) }))]
 
@@ -215,6 +216,7 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved 
               <button type="button" className="btn sm" disabled={busy} onClick={() => update({ visibility: detail.visibility === 'archive' ? 'timeline' : 'archive' }, detail.visibility === 'archive' ? 'Back in the library' : 'Archived')}><Icon name="archive" size={14} />{detail.visibility === 'archive' ? 'Move to library' : 'Archive'}</button>
               {detail.isTrashed && <button type="button" className="btn sm" onClick={restore}><Icon name="undo" size={14} />Restore</button>}
             </div>
+            <LinkedFrom kind="photo" id={asset.id} />
           </aside>
         )}
       </div>

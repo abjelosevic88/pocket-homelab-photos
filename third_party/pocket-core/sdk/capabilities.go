@@ -42,11 +42,13 @@ const (
 	ScopeDay     = "pocket:day"
 	ScopeWidget  = "pocket:widget"
 	ScopeCapture = "pocket:capture"
+	ScopeAttach  = "pocket:attach"
 
 	SearchPath  = "/api/v1/pocket/search"
 	DayPath     = "/api/v1/pocket/day/" // + YYYY-MM-DD
 	WidgetPath  = "/api/v1/pocket/widget"
 	CapturePath = "/api/v1/pocket/capture"
+	AttachPath  = "/api/v1/pocket/attach" // + "/{id}/thumb" for a small picture
 
 	// EveryApp as Use.App asks for the scopes in every app that offers them.
 	EveryApp = "*"
@@ -70,6 +72,17 @@ type Capabilities struct {
 	Widget *Widget `json:"widget,omitempty"`
 	// Capture: a quick line typed elsewhere can be kept here.
 	Capture *QuickCapture `json:"capture,omitempty"`
+	// Attach: the person's files here can be picked from another app's
+	// "Attach from Pocket" (by reference, nothing is copied).
+	Attach *Attachable `json:"attach,omitempty"`
+}
+
+// Attachable describes what Core's "Attach from Pocket" picker shows of the app.
+type Attachable struct {
+	// What says it in plain words: "Your files and folders".
+	What string `json:"what,omitempty"`
+	// Kinds an item can be, singular: "file", "photo", "document".
+	Kinds []string `json:"kinds,omitempty"`
 }
 
 // Searchable describes what Search finds in the app.
@@ -122,7 +135,7 @@ type CaptureKind struct {
 
 // Any reports whether the app declared a capability.
 func (c Capabilities) Any() bool {
-	return c.Search != nil || c.Day != nil || c.Widget != nil || (c.Capture != nil && len(c.Capture.Kinds) > 0)
+	return c.Search != nil || c.Day != nil || c.Widget != nil || (c.Capture != nil && len(c.Capture.Kinds) > 0) || c.Attach != nil
 }
 
 // Offers are the link scopes the capabilities need; Register adds them.
@@ -140,6 +153,9 @@ func (c Capabilities) Offers() []Offer {
 	if c.Capture != nil && len(c.Capture.Kinds) > 0 {
 		out = append(out, Offer{Scope: ScopeCapture, Name: "Keep a quick line", Description: "Add something you typed elsewhere as a new item here (Pocket Hub). It adds; it never changes or deletes what you have."})
 	}
+	if c.Attach != nil {
+		out = append(out, Offer{Scope: ScopeAttach, Name: "Pick a file to attach", Description: "List your files here so you can pick one in Pocket Core's \"Attach from Pocket\" in another app. Only your own; nothing is copied or changed."})
+	}
 	return out
 }
 
@@ -154,11 +170,17 @@ func (c Capabilities) For(scope string) any {
 		return c.Widget
 	case scope == ScopeCapture && c.Capture != nil && len(c.Capture.Kinds) > 0:
 		return c.Capture
+	case scope == ScopeAttach && c.Attach != nil:
+		return c.Attach
 	}
 	return nil
 }
 
-var dayPathRe = regexp.MustCompile(`^` + regexp.QuoteMeta(DayPath) + `\d{4}-\d{2}-\d{2}$`)
+var (
+	dayPathRe   = regexp.MustCompile(`^` + regexp.QuoteMeta(DayPath) + `\d{4}-\d{2}-\d{2}$`)
+	attachIDRe  = regexp.MustCompile(`^[A-Za-z0-9._:-]{1,120}$`)
+	thumbPathRe = regexp.MustCompile(`^` + regexp.QuoteMeta(AttachPath) + `/[A-Za-z0-9._:-]{1,120}/thumb$`)
+)
 
 // LinkAllows reports whether a link token with these scopes may make this
 // request under the capabilities: each scope opens its one route, with its
@@ -186,6 +208,8 @@ func (c Capabilities) LinkAllows(scopes []string, r *http.Request) bool {
 		return read && c.Widget != nil && has(ScopeWidget)
 	case path == CapturePath:
 		return r.Method == http.MethodPost && c.Capture != nil && len(c.Capture.Kinds) > 0 && has(ScopeCapture)
+	case path == AttachPath || thumbPathRe.MatchString(path):
+		return read && c.Attach != nil && has(ScopeAttach)
 	}
 	return false
 }
@@ -511,6 +535,99 @@ func (q *QuickCapture) CaptureHandler(fn func(r *http.Request, in CaptureInput) 
 			return
 		}
 		capabilityJSON(w, http.StatusCreated, res)
+	}
+}
+
+// ---- Attach ----
+
+// AttachItem is one file the picker can show.
+type AttachItem struct {
+	// ID is the app's own id (letters, digits, . _ : -; at most 120).
+	ID string `json:"id"`
+	// Kind is one of the app's Attachable.Kinds: "file", "photo".
+	Kind  string `json:"kind"`
+	Title string `json:"title"`
+	// Sub is a short second line: the folder, the album, "Scanned 3 May".
+	Sub  string `json:"sub,omitempty"`
+	Mime string `json:"mime,omitempty"`
+	Size int64  `json:"size,omitempty"`
+	// Date is RFC 3339 or YYYY-MM-DD; empty when it has none.
+	Date string `json:"date,omitempty"`
+	// URL opens the item in the app (a path or absolute).
+	URL string `json:"url"`
+	// Thumb: GET /api/v1/pocket/attach/{id}/thumb answers a small picture.
+	Thumb bool `json:"thumb,omitempty"`
+}
+
+// AttachResults is the attach route's answer; Next, when set, is passed back
+// as ?cursor= for more.
+type AttachResults struct {
+	Items []AttachItem `json:"items"`
+	Next  string       `json:"next,omitempty"`
+}
+
+// AttachQuery is what the picker asked for.
+type AttachQuery struct {
+	Q      string   // words; "" = the newest first
+	Kind   string   // one of Attachable.Kinds; "" = all
+	Accept []string // mime types or families ("image/*", "application/pdf"); empty = anything
+	Limit  int      // 1–60
+	Cursor string   // from the previous answer's Next
+}
+
+// Accepts reports whether a mime type is one the picker asked for.
+func (q AttachQuery) Accepts(mime string) bool {
+	if len(q.Accept) == 0 {
+		return true
+	}
+	mime = strings.ToLower(strings.TrimSpace(strings.SplitN(mime, ";", 2)[0]))
+	for _, a := range q.Accept {
+		if a == "*/*" || a == mime || (strings.HasSuffix(a, "/*") && strings.HasPrefix(mime, strings.TrimSuffix(a, "*"))) {
+			return true
+		}
+	}
+	return false
+}
+
+// AttachHandler answers GET /api/v1/pocket/attach?q=&kind=&accept=&limit=&cursor=.
+// It trims and caps the query, drops items without an id or title, keeps
+// only the mime types asked for, and cuts long lines.
+func AttachHandler(fn func(r *http.Request, q AttachQuery) (*AttachResults, error)) http.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) {
+		v := r.URL.Query()
+		q := AttachQuery{Q: oneLine(v.Get("q"), 200), Kind: strings.TrimSpace(v.Get("kind")), Cursor: strings.TrimSpace(v.Get("cursor")), Limit: 30}
+		if n, err := strconv.Atoi(v.Get("limit")); err == nil && n > 0 {
+			q.Limit = min(n, 60)
+		}
+		if len(q.Cursor) > 200 {
+			q.Cursor = ""
+		}
+		for _, a := range strings.Split(v.Get("accept"), ",") {
+			if a = strings.ToLower(strings.TrimSpace(a)); a != "" && strings.Contains(a, "/") && len(q.Accept) < 20 {
+				q.Accept = append(q.Accept, a)
+			}
+		}
+		res, err := fn(r, q)
+		if err != nil {
+			capabilityError(w, err)
+			return
+		}
+		out := AttachResults{Items: []AttachItem{}}
+		if res != nil {
+			out.Next = res.Next
+			for _, it := range res.Items {
+				it.Title = oneLine(it.Title, 300)
+				it.Sub = oneLine(it.Sub, 200)
+				if !attachIDRe.MatchString(it.ID) || it.Title == "" || !q.Accepts(it.Mime) {
+					continue
+				}
+				out.Items = append(out.Items, it)
+				if len(out.Items) == q.Limit {
+					break
+				}
+			}
+		}
+		capabilityJSON(w, http.StatusOK, out)
 	}
 }
 

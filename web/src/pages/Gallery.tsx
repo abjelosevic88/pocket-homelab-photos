@@ -15,6 +15,7 @@ import { PhotoTimeline } from '../components/PhotoTimeline'
 import { PhotoGrid } from '../components/PhotoGrid'
 import { Select } from '../components/Select'
 import { Viewer } from '../components/Viewer'
+import { LinkedFrom } from '../pocket-ui/LinkedFrom'
 import { Confirm, Empty, Loading, MenuButton, PageHeader, Prompt, Segmented, errMsg, useToast } from '../components/ui'
 
 const SUB: Partial<Record<GalleryView, string>> = {
@@ -285,6 +286,7 @@ function GalleryInner({ view }: { view: GalleryView }) {
     <div className={`page gallery ${view === 'library' ? 'timeline-layout' : ''}`}>
       <div className="gallery-main">
       <PageHeader title={title} sub={sub} actions={view === 'album' || view === 'person' ? headerActions : undefined} />
+      {view === 'album' && id && <LinkedFrom kind="album" id={id} className="album-linked" />}
       {view === 'search' && (
         <div className="search-bar">
           <form className="search-field" onSubmit={e => { e.preventDefault(); setParam('q', (new FormData(e.currentTarget).get('q') as string || '').trim()) }}>

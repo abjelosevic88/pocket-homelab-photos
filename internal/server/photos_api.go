@@ -39,6 +39,7 @@ type immichAsset struct {
 		Make            string   `json:"make"`
 		Model           string   `json:"model"`
 		Description     string   `json:"description"`
+		FileSizeInByte  int64    `json:"fileSizeInByte"`
 		ExifImageWidth  int      `json:"exifImageWidth"`
 		ExifImageHeight int      `json:"exifImageHeight"`
 		Latitude        *float64 `json:"latitude"`

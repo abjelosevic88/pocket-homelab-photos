@@ -17,6 +17,9 @@ The Go server embeds the Vite build and serves authenticated routes under `/api/
 | `GET /api/v1/pocket/search?q=&limit=` | Pocket Search: photos and videos that match a description (Immich smart search), best first |
 | `GET /api/v1/pocket/day/{YYYY-MM-DD}?tz=` | Pocket Day: how many photos and videos were taken that day, and up to 12 of them with thumbnails |
 | `GET /api/v1/pocket/widget` | Pocket Hub: *On this day*, one row per earlier year with photos from today's date |
+| `GET /api/v1/pocket/attach?q=&accept=&limit=&cursor=` | Pocket Core's *Attach from Pocket*: your photos and videos, newest first or by description, only the file types asked for |
+| `GET /api/v1/pocket/attach/{id}/thumb` | The picker's small picture of one of your photos (Immich's thumbnail, at most 2 MB) |
+| `GET /api/v1/pocket/backlinks?kind=photo\|album&id=` | *Linked from*: the notes, tasks and other items in your Pocket apps that point to a photo or an album |
 | `GET /api/v1/sources/files/spaces` | Authorized Pocket Files spaces |
 | `GET /api/v1/sources/files/fs/list?space=&path=` | Authorized folders and files |
 | `GET /api/v1/sources/files/fs/search?space=&path=&q=` | File search |

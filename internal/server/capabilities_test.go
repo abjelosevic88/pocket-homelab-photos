@@ -1,6 +1,7 @@
 package server
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"fmt"
@@ -24,12 +25,13 @@ import (
 // /assets/{id} only with a photo of that library.
 type fakeLibraries struct {
 	*httptest.Server
-	mu       sync.Mutex
-	assets   map[string][]map[string]any
-	memories map[string][]map[string]any
-	places   map[string]string // asset id → the city only the photo's own page knows
-	calls    []fakeCall
-	down     bool
+	mu        sync.Mutex
+	assets    map[string][]map[string]any
+	memories  map[string][]map[string]any
+	places    map[string]string // asset id → the city only the photo's own page knows
+	thumbSize map[string]int    // asset id → bytes its thumbnail has past the usual few
+	calls     []fakeCall
+	down      bool
 }
 
 type fakeCall struct {
@@ -51,7 +53,7 @@ func id(a map[string]any) string { return a["id"].(string) }
 
 func newLibraries(t *testing.T) *fakeLibraries {
 	t.Helper()
-	f := &fakeLibraries{assets: map[string][]map[string]any{}, memories: map[string][]map[string]any{}, places: map[string]string{}}
+	f := &fakeLibraries{assets: map[string][]map[string]any{}, memories: map[string][]map[string]any{}, places: map[string]string{}, thumbSize: map[string]int{}}
 	f.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		defer f.mu.Unlock()
@@ -73,7 +75,7 @@ func newLibraries(t *testing.T) *fakeLibraries {
 		}
 		switch {
 		case r.URL.Path == "/api/search/smart":
-			items := f.assets[key]
+			items := ofType(f.assets[key], body)
 			if size < len(items) {
 				items = items[:size]
 			}
@@ -83,12 +85,15 @@ func newLibraries(t *testing.T) *fakeLibraries {
 			from, _ := time.Parse(time.RFC3339, fmt.Sprint(taken["gte"]))
 			to, _ := time.Parse(time.RFC3339, fmt.Sprint(taken["lt"]))
 			in := []map[string]any{}
-			for _, a := range f.assets[key] {
-				if at, _ := time.Parse(time.RFC3339, a["fileCreatedAt"].(string)); !at.Before(from) && at.Before(to) {
+			for _, a := range ofType(f.assets[key], body) {
+				if at, _ := time.Parse(time.RFC3339, a["fileCreatedAt"].(string)); taken == nil || (!at.Before(from) && at.Before(to)) {
 					in = append(in, a)
 				}
 			}
-			sort.SliceStable(in, func(a, b int) bool { return in[a]["fileCreatedAt"].(string) < in[b]["fileCreatedAt"].(string) })
+			desc := fmt.Sprint(body["orderBy"].(map[string]any)["direction"]) == "desc"
+			sort.SliceStable(in, func(a, b int) bool {
+				return (in[a]["fileCreatedAt"].(string) < in[b]["fileCreatedAt"].(string)) != desc
+			})
 			skip, _ := strconv.Atoi(fmt.Sprint(body["cursor"]))
 			var next any
 			if in = in[min(skip, len(in)):]; len(in) > size {
@@ -101,6 +106,15 @@ func newLibraries(t *testing.T) *fakeLibraries {
 				list = []map[string]any{}
 			}
 			writeJSON(w, 200, list)
+		case strings.HasPrefix(r.URL.Path, "/api/assets/") && strings.HasSuffix(r.URL.Path, "/thumbnail"):
+			for _, a := range f.assets[key] {
+				if "/api/assets/"+id(a)+"/thumbnail" == r.URL.Path {
+					w.Header().Set("Content-Type", "image/webp")
+					_, _ = w.Write(bytes.Repeat([]byte("w"), f.thumbSize[id(a)]+10))
+					return
+				}
+			}
+			http.NotFound(w, r)
 		case strings.HasPrefix(r.URL.Path, "/api/assets/"):
 			for _, list := range append([][]map[string]any{f.assets[key]}, memoryAssets(f.memories[key])...) {
 				for _, a := range list {
@@ -117,6 +131,22 @@ func newLibraries(t *testing.T) *fakeLibraries {
 	}))
 	t.Cleanup(f.Close)
 	return f
+}
+
+// ofType keeps the assets of the type the search's filter asks for (all without one).
+func ofType(list []map[string]any, body map[string]any) []map[string]any {
+	flt, _ := body["filter"].(map[string]any)
+	typ, _ := flt["type"].(map[string]any)
+	if typ == nil {
+		return list
+	}
+	out := []map[string]any{}
+	for _, a := range list {
+		if a["type"] == typ["eq"] {
+			out = append(out, a)
+		}
+	}
+	return out
 }
 
 func memoryAssets(memories []map[string]any) [][]map[string]any {
@@ -501,7 +531,7 @@ func newCapCore(t *testing.T, immichURL string) (*Server, *fakeCapCore) {
 	t.Helper()
 	fc := &fakeCapCore{}
 	scopes := map[string]string{"search": core.ScopeSearch, "day": core.ScopeDay, "widget": core.ScopeWidget, "capture": core.ScopeCapture,
-		"read": "photos:read", "write": "photos:write"}
+		"attach": core.ScopeAttach, "read": "photos:read", "write": "photos:write"}
 	fc.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fc.mu.Lock()
 		defer fc.mu.Unlock()

@@ -31,6 +31,14 @@ var capabilities = core.Capabilities{
 	Search: &core.Searchable{What: "Your photos and videos, by what is in them (\"dog on the beach\")", Kinds: []string{"photo", "video"}, Bangs: []string{"photos", "photo"}},
 	Day:    &core.DayFeed{Label: "Photos", One: "photo", Many: "photos", Unit: "count", What: "The photos and videos you took that day"},
 	Widget: &core.Widget{Title: "On this day", What: "Your photos from this date in earlier years"},
+	Attach: &core.Attachable{What: "Your photos and videos", Kinds: []string{"photo"}},
+}
+
+// entities are the items here that have a pocket:// address (docs/refs.md in
+// pocket-homelab-core): a photo or video (both open in the viewer) and an album.
+var entities = []core.Entity{
+	{Kind: "photo", Name: "Photo", Path: "/?photo={id}"},
+	{Kind: "album", Name: "Album", Path: "/albums/{id}"},
 }
 
 type linkRoute struct {
