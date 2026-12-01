@@ -60,7 +60,7 @@ var errLinkScope = errors.New("outside the link's scope")
 
 // linkAllows reports whether a link token with these scopes may make this request.
 func linkAllows(scopes []string, r *http.Request) bool {
-	if capabilities.LinkAllows(scopes, r) {
+	if capabilities.LinkAllows(scopes, r) || recordsContract.LinkAllows(scopes, r) {
 		return true
 	}
 	for _, lr := range linkRoutes {

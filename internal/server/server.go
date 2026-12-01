@@ -103,7 +103,7 @@ func (s *Server) Bootstrap(ctx context.Context) error {
 
 // manifest is what Photos tells Pocket Core about itself.
 func (s *Server) manifest() core.Manifest {
-	m := core.Manifest{Slug: "photos", Name: "Pocket Photos", Description: "Your photo library across Immich, Pocket Files and Pocket Documents", Icon: "/favicon.svg", Category: "Media", Version: Version, URL: s.cfg.CoreAppURL, PublicURL: s.cfg.BaseURL, HealthPath: "/healthz", EnvPrefix: "PHOTOS", Offers: linkOffers, Capabilities: capabilities, Entities: entities, Services: []core.ServiceUse{{Type: "immich", Reason: "Your photo library, albums, search and memories"}, {Type: "nextcloud", Reason: "Index the photos in your Nextcloud, see them on the map and import the ones you pick"}}, Uses: []core.Use{{App: "files", Scopes: []string{"files:read"}, Reason: "Browse photos in your files and copy selected originals into your photo library"}, {App: "documents", Scopes: []string{"documents:read"}, Reason: "Find image documents and copy selected originals into your photo library"}}}
+	m := core.Manifest{Slug: "photos", Name: "Pocket Photos", Description: "Your photo library across Immich, Pocket Files and Pocket Documents", Icon: "/favicon.svg", Category: "Media", Version: Version, URL: s.cfg.CoreAppURL, PublicURL: s.cfg.BaseURL, HealthPath: "/healthz", EnvPrefix: "PHOTOS", Offers: append(append([]core.Offer(nil), linkOffers...), recordsContract.Offer()), Capabilities: capabilities, Entities: entities, Services: []core.ServiceUse{{Type: "immich", Reason: "Your photo library, albums, search and memories"}, {Type: "nextcloud", Reason: "Index the photos in your Nextcloud, see them on the map and import the ones you pick"}}, Uses: []core.Use{{App: "files", Scopes: []string{"files:read"}, Reason: "Browse photos in your files and copy selected originals into your photo library"}, {App: "documents", Scopes: []string{"documents:read"}, Reason: "Find image documents and copy selected originals into your photo library"}}}
 	if s.cfg.BaseURL != "" {
 		m.OIDC = &core.OIDCRequest{RedirectURIs: []string{s.cfg.BaseURL + "/api/v1/auth/oidc/callback"}}
 	}
@@ -189,6 +189,7 @@ func (s *Server) Router() http.Handler {
 			r.Get("/pocket/day/{date}", core.DayHandler(s.pocketDay))
 			r.Get("/pocket/widget", core.WidgetHandler(s.pocketWidget))
 			r.Get("/pocket/attach", core.AttachHandler(s.pocketAttach))
+			r.Get(strings.TrimPrefix(core.RecordsPath, "/api/v1"), s.records().Handler())
 			r.Get("/pocket/attach/{id}/thumb", s.pocketAttachThumb)
 			r.Get("/pocket/backlinks", s.core.BacklinksHandler("photos", func(r *http.Request) string {
 				if u := userFrom(r.Context()); u != nil {

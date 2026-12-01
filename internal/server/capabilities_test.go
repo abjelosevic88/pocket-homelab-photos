@@ -531,7 +531,7 @@ func newCapCore(t *testing.T, immichURL string) (*Server, *fakeCapCore) {
 	t.Helper()
 	fc := &fakeCapCore{}
 	scopes := map[string]string{"search": core.ScopeSearch, "day": core.ScopeDay, "widget": core.ScopeWidget, "capture": core.ScopeCapture,
-		"attach": core.ScopeAttach, "read": "photos:read", "write": "photos:write"}
+		"attach": core.ScopeAttach, "read": "photos:read", "write": "photos:write", "records": core.ScopeRecords, "export": "move:export"}
 	fc.Server = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		fc.mu.Lock()
 		defer fc.mu.Unlock()
