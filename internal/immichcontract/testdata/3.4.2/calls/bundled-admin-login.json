@@ -1,0 +1,18 @@
+{
+  "name": "bundled-admin-login",
+  "group": "outside:bundled",
+  "method": "POST",
+  "path": "/auth/login",
+  "status": 201,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "accessToken": "\u003credacted\u003e",
+    "isAdmin": true,
+    "isOnboarded": false,
+    "name": "Pocket Photos",
+    "profileImagePath": "",
+    "shouldChangePassword": true,
+    "userEmail": "pocket-photos@pocket.invalid",
+    "userId": "e1f2c5aa-9525-4b71-8915-bf20e74fad5f"
+  }
+}

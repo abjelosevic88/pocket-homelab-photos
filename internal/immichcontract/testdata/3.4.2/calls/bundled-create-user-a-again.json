@@ -1,0 +1,11 @@
+{
+  "name": "bundled-create-user-a-again",
+  "group": "outside:bundled",
+  "method": "POST",
+  "path": "/admin/users",
+  "status": 400,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "message": "Email is not available"
+  }
+}

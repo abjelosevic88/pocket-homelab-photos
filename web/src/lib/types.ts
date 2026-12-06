@@ -17,6 +17,8 @@ export interface AuthStatus {
   oidc?: boolean
   oidc_name?: string
   core_configured?: boolean
+  /** The Immich versions this release was tested with, and the one it bundles. */
+  immich?: { tested_min: string; tested_max: string; bundled: string }
 }
 
 export interface ImmichUser {
@@ -41,7 +43,11 @@ export interface Connection {
   server_configured?: boolean
   message?: string
   user?: ImmichUser
+  /** The Immich version behind this connection and whether this release was tested with it. */
+  immich?: ImmichCompat
 }
+
+export interface ImmichCompat { version: string; tested: boolean; tested_min: string; tested_max: string }
 
 export interface Exif {
   description?: string

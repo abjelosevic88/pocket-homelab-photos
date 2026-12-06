@@ -1,0 +1,51 @@
+{
+  "name": "shared-link-get",
+  "group": "album-link",
+  "method": "GET",
+  "path": "/shared-links/29dda3dd-32f4-46d4-8073-480904e99056",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "album": {
+      "albumName": "Summer 2024",
+      "albumThumbnailAssetId": "e4a9e5d3-3a58-4baa-a53f-f207a84b0b6f",
+      "albumUsers": [
+        {
+          "role": "owner",
+          "user": {
+            "avatarColor": "amber",
+            "email": "anna@contract.invalid",
+            "id": "f586a6bb-dd3c-4184-8805-5ceb8a60f085",
+            "name": "Anna",
+            "profileChangedAt": "2026-12-06T20:35:18.971629+00:00",
+            "profileImagePath": ""
+          }
+        }
+      ],
+      "assetCount": 2,
+      "createdAt": "2026-12-06T20:35:40.897363+00:00",
+      "description": "",
+      "endDate": "2024-06-15T00:00:00.000Z",
+      "hasSharedLink": true,
+      "id": "b40faf27-3795-4e9f-996f-453eddf9385d",
+      "isActivityEnabled": true,
+      "order": "desc",
+      "shared": true,
+      "startDate": "2024-06-14T00:00:00.000Z",
+      "updatedAt": "2026-12-06T20:35:40.951262+00:00"
+    },
+    "allowDownload": true,
+    "allowUpload": false,
+    "assets": [],
+    "createdAt": "2026-12-06T20:35:40.972Z",
+    "description": "For the family",
+    "expiresAt": null,
+    "id": "29dda3dd-32f4-46d4-8073-480904e99056",
+    "key": "JF_7clEJjdAQf6woox45TESluAyg-2j893YOv1ZCWlpYl2DQ44EkPrY2eCe3Msyym0k",
+    "password": null,
+    "showMetadata": true,
+    "slug": null,
+    "type": "ALBUM",
+    "userId": "f586a6bb-dd3c-4184-8805-5ceb8a60f085"
+  }
+}

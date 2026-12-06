@@ -1,0 +1,18 @@
+{
+  "name": "bundled-login-a",
+  "group": "outside:bundled",
+  "method": "POST",
+  "path": "/auth/login",
+  "status": 201,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "accessToken": "\u003credacted\u003e",
+    "isAdmin": false,
+    "isOnboarded": false,
+    "name": "Anna",
+    "profileImagePath": "",
+    "shouldChangePassword": false,
+    "userEmail": "anna@contract.invalid",
+    "userId": "f586a6bb-dd3c-4184-8805-5ceb8a60f085"
+  }
+}

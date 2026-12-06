@@ -1,0 +1,18 @@
+{
+  "name": "map-markers",
+  "group": "read",
+  "method": "GET",
+  "path": "/map/markers",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": [
+    {
+      "city": "Makarska",
+      "country": "Croatia",
+      "id": "e4a9e5d3-3a58-4baa-a53f-f207a84b0b6f",
+      "lat": 43.2967,
+      "lon": 17.0178,
+      "state": "Split-Dalmatia"
+    }
+  ]
+}

@@ -1,0 +1,12 @@
+{
+  "name": "original-range",
+  "group": "asset-media",
+  "method": "GET",
+  "path": "/assets/e4a9e5d3-3a58-4baa-a53f-f207a84b0b6f/original",
+  "range": "bytes=0-99",
+  "status": 206,
+  "content_type": "image/jpeg",
+  "content_range": "bytes 0-99/63912",
+  "accept_ranges": "bytes",
+  "media_length": 100
+}

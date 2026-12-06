@@ -1,0 +1,10 @@
+[Unit]
+Description=Pocket Photos: nightly live Immich test, before the 04:45 container update run
+
+[Timer]
+OnCalendar=*-*-* 02:30:00
+RandomizedDelaySec=10m
+Persistent=true
+
+[Install]
+WantedBy=timers.target

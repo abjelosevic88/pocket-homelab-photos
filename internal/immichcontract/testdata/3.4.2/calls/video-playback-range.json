@@ -1,0 +1,12 @@
+{
+  "name": "video-playback-range",
+  "group": "asset-media",
+  "method": "GET",
+  "path": "/assets/dbb2ca60-ceae-4ddd-a22e-3b0d51a43c0b/video/playback",
+  "range": "bytes=0-1023",
+  "status": 206,
+  "content_type": "video/mp4",
+  "content_range": "bytes 0-1023/10889",
+  "accept_ranges": "bytes",
+  "media_length": 1024
+}

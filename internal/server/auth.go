@@ -182,6 +182,7 @@ func (s *Server) handleAuthStatus(w http.ResponseWriter, r *http.Request) {
 		"oidc":            s.oidcEnabled() && s.cfg.AuthMode == "local",
 		"oidc_name":       s.oidcName(),
 		"photolab_url":    s.siblingURL(r.Context(), "photolab"),
+		"immich":          immichTested(), // the Immich versions this release was tested with
 	})
 }
 

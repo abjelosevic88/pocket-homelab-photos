@@ -1,0 +1,12 @@
+{
+  "name": "bundled-logout-a",
+  "group": "outside:bundled",
+  "method": "POST",
+  "path": "/auth/logout",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "redirectUri": "/auth/login?autoLaunch=0",
+    "successful": true
+  }
+}

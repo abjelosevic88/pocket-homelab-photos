@@ -1,0 +1,98 @@
+{
+  "name": "memories-on-this-day",
+  "group": "collections",
+  "method": "GET",
+  "path": "/memories?for=2026-12-06\u0026type=on_this_day",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": [
+    {
+      "assets": [
+        {
+          "checksum": "eQrr9dsf3qWSa35nZgPTo13ogj4=",
+          "createdAt": "2026-12-06T20:35:19.213878+00:00",
+          "duplicateId": null,
+          "duration": null,
+          "fileCreatedAt": "2024-06-14T18:20:00+00:00",
+          "fileModifiedAt": "2024-06-14T18:20:00+00:00",
+          "hasMetadata": true,
+          "height": 683,
+          "id": "e4a9e5d3-3a58-4baa-a53f-f207a84b0b6f",
+          "isArchived": false,
+          "isEdited": false,
+          "isFavorite": true,
+          "isOffline": false,
+          "isTrashed": false,
+          "libraryId": null,
+          "livePhotoVideoId": null,
+          "localDateTime": "2024-06-14T18:20:00+00:00",
+          "originalFileName": "IMG_0001.JPG",
+          "originalMimeType": "image/jpeg",
+          "originalPath": "/data/upload/f586a6bb-dd3c-4184-8805-5ceb8a60f085/35/0d/350d0034-d760-45e8-8337-c649dca0c314.JPG",
+          "ownerId": "f586a6bb-dd3c-4184-8805-5ceb8a60f085",
+          "people": [],
+          "resized": true,
+          "thumbhash": "X8cNDYS+aHidc3hviNh3RAw+wuBE",
+          "type": "IMAGE",
+          "updatedAt": "2026-12-06T20:35:41.061857+00:00",
+          "visibility": "timeline",
+          "width": 1024
+        }
+      ],
+      "createdAt": "2026-12-06T20:35:41.109Z",
+      "data": {
+        "year": 2024
+      },
+      "id": "cc319146-7b0a-491b-aeba-904fb1c8fb57",
+      "isSaved": false,
+      "memoryAt": "2026-12-06T00:00:00.000Z",
+      "ownerId": "f586a6bb-dd3c-4184-8805-5ceb8a60f085",
+      "type": "on_this_day",
+      "updatedAt": "2026-12-06T20:35:41.109Z"
+    },
+    {
+      "assets": [
+        {
+          "checksum": "e7aBQmy4cNmU6yHApnZUm2pydJM=",
+          "createdAt": "2026-12-06T20:35:19.248377+00:00",
+          "duplicateId": null,
+          "duration": null,
+          "fileCreatedAt": "2023-12-24T20:00:00+00:00",
+          "fileModifiedAt": "2023-12-24T20:00:00+00:00",
+          "hasMetadata": true,
+          "height": 683,
+          "id": "3a18c922-9d6c-40ff-a2b6-8510314dd5cb",
+          "isArchived": false,
+          "isEdited": false,
+          "isFavorite": false,
+          "isOffline": false,
+          "isTrashed": false,
+          "libraryId": null,
+          "livePhotoVideoId": null,
+          "localDateTime": "2023-12-24T20:00:00+00:00",
+          "originalFileName": "IMG_0003.JPG",
+          "originalMimeType": "image/jpeg",
+          "originalPath": "/data/upload/f586a6bb-dd3c-4184-8805-5ceb8a60f085/99/bb/99bb9968-f5dc-4029-a65e-45aa78196c05.JPG",
+          "ownerId": "f586a6bb-dd3c-4184-8805-5ceb8a60f085",
+          "people": [],
+          "resized": true,
+          "thumbhash": "DPgFDYAEnoeUW6iUWsdGdndfdfqF",
+          "type": "IMAGE",
+          "updatedAt": "2026-12-06T20:35:41.004048+00:00",
+          "visibility": "timeline",
+          "width": 1024
+        }
+      ],
+      "createdAt": "2026-12-06T20:35:41.118Z",
+      "data": {
+        "year": 2023
+      },
+      "id": "f45326f8-ced7-47c5-ba9c-111138419627",
+      "isSaved": false,
+      "memoryAt": "2026-12-06T00:00:00.000Z",
+      "ownerId": "f586a6bb-dd3c-4184-8805-5ceb8a60f085",
+      "type": "on_this_day",
+      "updatedAt": "2026-12-06T20:35:41.118Z"
+    }
+  ]
+}

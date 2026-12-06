@@ -1,0 +1,7 @@
+{
+  "name": "edits-remove",
+  "group": "asset-edits",
+  "method": "DELETE",
+  "path": "/assets/e4a9e5d3-3a58-4baa-a53f-f207a84b0b6f/edits",
+  "status": 204
+}

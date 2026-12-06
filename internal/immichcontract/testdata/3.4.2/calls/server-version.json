@@ -1,0 +1,15 @@
+{
+  "name": "server-version",
+  "group": "read",
+  "method": "GET",
+  "path": "/server/version",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "featureLevel": 2,
+    "major": 3,
+    "minor": 4,
+    "patch": 2,
+    "prerelease": null
+  }
+}

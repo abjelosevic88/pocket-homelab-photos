@@ -1,0 +1,19 @@
+{
+  "name": "album-add-assets",
+  "group": "album-assets",
+  "method": "PUT",
+  "path": "/albums/b40faf27-3795-4e9f-996f-453eddf9385d/assets",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": [
+    {
+      "id": "432afc90-9609-4a51-aa33-c2f02d640e0c",
+      "success": true
+    },
+    {
+      "error": "duplicate",
+      "id": "e4a9e5d3-3a58-4baa-a53f-f207a84b0b6f",
+      "success": false
+    }
+  ]
+}

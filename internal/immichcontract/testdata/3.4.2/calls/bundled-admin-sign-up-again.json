@@ -1,0 +1,11 @@
+{
+  "name": "bundled-admin-sign-up-again",
+  "group": "outside:bundled",
+  "method": "POST",
+  "path": "/auth/admin-sign-up",
+  "status": 400,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "message": "Admin setup is not available"
+  }
+}

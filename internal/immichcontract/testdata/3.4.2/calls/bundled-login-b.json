@@ -1,0 +1,18 @@
+{
+  "name": "bundled-login-b",
+  "group": "outside:bundled",
+  "method": "POST",
+  "path": "/auth/login",
+  "status": 201,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "accessToken": "\u003credacted\u003e",
+    "isAdmin": false,
+    "isOnboarded": false,
+    "name": "Boris",
+    "profileImagePath": "",
+    "shouldChangePassword": false,
+    "userEmail": "boris@contract.invalid",
+    "userId": "4427d9f4-726b-4a84-9c79-1a5294556011"
+  }
+}

@@ -58,6 +58,9 @@ func newLibraries(t *testing.T) *fakeLibraries {
 		f.mu.Lock()
 		defer f.mu.Unlock()
 		key := r.Header.Get("x-api-key")
+		if answerImmichVersion(w, r) {
+			return
+		}
 		if r.URL.Path == "/api/users/me" {
 			writeJSON(w, 200, map[string]string{"id": key})
 			return

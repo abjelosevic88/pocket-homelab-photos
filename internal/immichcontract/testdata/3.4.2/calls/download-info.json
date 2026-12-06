@@ -1,0 +1,20 @@
+{
+  "name": "download-info",
+  "group": "download",
+  "method": "POST",
+  "path": "/download/info",
+  "status": 201,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "archives": [
+      {
+        "assetIds": [
+          "432afc90-9609-4a51-aa33-c2f02d640e0c",
+          "e4a9e5d3-3a58-4baa-a53f-f207a84b0b6f"
+        ],
+        "size": 127374
+      }
+    ],
+    "totalSize": 127374
+  }
+}

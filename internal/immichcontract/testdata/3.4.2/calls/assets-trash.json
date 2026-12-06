@@ -1,0 +1,7 @@
+{
+  "name": "assets-trash",
+  "group": "assets",
+  "method": "DELETE",
+  "path": "/assets",
+  "status": 204
+}

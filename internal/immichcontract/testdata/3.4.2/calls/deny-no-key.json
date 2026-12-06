@@ -1,0 +1,11 @@
+{
+  "name": "deny-no-key",
+  "group": "outside:permissions",
+  "method": "GET",
+  "path": "/users/me",
+  "status": 401,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "message": "Authentication required"
+  }
+}

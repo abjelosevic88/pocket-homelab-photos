@@ -1,0 +1,24 @@
+{
+  "name": "search-metadata-ocr",
+  "group": "search",
+  "method": "POST",
+  "path": "/search/metadata",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "albums": {
+      "count": 0,
+      "facets": [],
+      "items": [],
+      "total": 0
+    },
+    "assets": {
+      "count": 0,
+      "facets": [],
+      "items": [],
+      "nextCursor": null,
+      "nextPage": null,
+      "total": 0
+    }
+  }
+}

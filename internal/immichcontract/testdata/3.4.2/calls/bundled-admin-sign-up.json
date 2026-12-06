@@ -1,0 +1,28 @@
+{
+  "name": "bundled-admin-sign-up",
+  "group": "outside:bundled",
+  "method": "POST",
+  "path": "/auth/admin-sign-up",
+  "status": 201,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "avatarColor": "amber",
+    "clusterGroupId": "991b2cd9-9beb-4979-977b-1c5452b9a556",
+    "createdAt": "2026-12-06T20:35:18.703Z",
+    "deletedAt": null,
+    "email": "pocket-photos@pocket.invalid",
+    "id": "e1f2c5aa-9525-4b71-8915-bf20e74fad5f",
+    "isAdmin": true,
+    "license": null,
+    "name": "Pocket Photos",
+    "oauthId": "",
+    "profileChangedAt": "2026-12-06T20:35:18.703Z",
+    "profileImagePath": "",
+    "quotaSizeInBytes": null,
+    "quotaUsageInBytes": 0,
+    "shouldChangePassword": true,
+    "status": "active",
+    "storageLabel": "admin",
+    "updatedAt": "2026-12-06T20:35:18.703Z"
+  }
+}

@@ -1,0 +1,13 @@
+{
+  "name": "asset-statistics",
+  "group": "read",
+  "method": "GET",
+  "path": "/assets/statistics",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "images": 3,
+    "total": 4,
+    "videos": 1
+  }
+}

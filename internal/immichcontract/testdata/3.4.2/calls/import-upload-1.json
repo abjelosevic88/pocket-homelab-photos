@@ -1,0 +1,12 @@
+{
+  "name": "import-upload-1",
+  "group": "assets",
+  "method": "POST",
+  "path": "/assets",
+  "status": 201,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "id": "e4a9e5d3-3a58-4baa-a53f-f207a84b0b6f",
+    "status": "created"
+  }
+}

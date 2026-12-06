@@ -1,0 +1,7 @@
+{
+  "name": "memory-delete",
+  "group": "memory",
+  "method": "DELETE",
+  "path": "/memories/f45326f8-ced7-47c5-ba9c-111138419627",
+  "status": 204
+}

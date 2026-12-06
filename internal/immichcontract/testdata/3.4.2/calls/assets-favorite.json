@@ -1,0 +1,7 @@
+{
+  "name": "assets-favorite",
+  "group": "assets",
+  "method": "PUT",
+  "path": "/assets",
+  "status": 204
+}

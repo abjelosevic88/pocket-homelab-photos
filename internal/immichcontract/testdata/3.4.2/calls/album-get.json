@@ -1,0 +1,37 @@
+{
+  "name": "album-get",
+  "group": "album-link",
+  "method": "GET",
+  "path": "/albums/b40faf27-3795-4e9f-996f-453eddf9385d",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "albumName": "Summer 2024",
+    "albumThumbnailAssetId": "e4a9e5d3-3a58-4baa-a53f-f207a84b0b6f",
+    "albumUsers": [
+      {
+        "role": "owner",
+        "user": {
+          "avatarColor": "amber",
+          "email": "anna@contract.invalid",
+          "id": "f586a6bb-dd3c-4184-8805-5ceb8a60f085",
+          "name": "Anna",
+          "profileChangedAt": "2026-12-06T20:35:18.971629+00:00",
+          "profileImagePath": ""
+        }
+      }
+    ],
+    "assetCount": 2,
+    "createdAt": "2026-12-06T20:35:40.897Z",
+    "description": "",
+    "endDate": "2024-06-15T00:00:00.000Z",
+    "hasSharedLink": false,
+    "id": "b40faf27-3795-4e9f-996f-453eddf9385d",
+    "isActivityEnabled": true,
+    "lastModifiedAssetTimestamp": "2026-12-06T20:35:27.182Z",
+    "order": "desc",
+    "shared": false,
+    "startDate": "2024-06-14T00:00:00.000Z",
+    "updatedAt": "2026-12-06T20:35:40.951Z"
+  }
+}

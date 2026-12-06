@@ -1,0 +1,11 @@
+{
+  "name": "trash-restore",
+  "group": "trash",
+  "method": "POST",
+  "path": "/trash/restore/assets",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "count": 1
+  }
+}

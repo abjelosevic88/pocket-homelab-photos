@@ -138,6 +138,7 @@ export default function Layout() {
           <div className="content-region">
           <main className="content">
             <div className="content-inner">
+              <ImmichVersionBanner />
               <ErrorBoundary key={loc.pathname.split('/')[1] || 'library'} where={loc.pathname}><Outlet /></ErrorBoundary>
             </div>
           </main>
@@ -200,4 +201,25 @@ export function Crumb({ to, parent, children }: { to: string; parent: string; ch
     <Icon name="chevron-right" size={16} className="crumb-sep" />
     <span className="ellipsis crumb-cur">{children}</span>
   </>
+}
+
+// An Immich outside the versions this Pocket Photos was tested with: say so once per version,
+// without blocking anything. Hidden for good (for that version) with Dismiss.
+function ImmichVersionBanner() {
+  const { connection } = useApp()
+  const info = connection?.connected ? connection.immich : undefined
+  const key = info ? 'pocket-photos:immich-untested:' + info.version : ''
+  const [hidden, setHidden] = useState(() => !!key && localStorage.getItem(key) === '1')
+  useEffect(() => { setHidden(!!key && localStorage.getItem(key) === '1') }, [key])
+  if (!info || info.tested || hidden) return null
+  const range = info.tested_min === info.tested_max ? info.tested_min : `${info.tested_min} to ${info.tested_max}`
+  return (
+    <div className="callout warn immich-version-banner" role="status">
+      <Icon name="info" />
+      <span className="grow">
+        Immich {info.version} hasn’t been tested with this Pocket Photos (tested: Immich {range}). Everything stays available; if something looks wrong, check for a newer Pocket Photos.
+      </span>
+      <button type="button" className="btn sm ghost" onClick={() => { localStorage.setItem(key, '1'); setHidden(true) }}>Dismiss</button>
+    </div>
+  )
 }

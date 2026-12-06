@@ -1,0 +1,22 @@
+{
+  "name": "scans-start-missing-smart",
+  "group": "outside:scans",
+  "method": "PUT",
+  "path": "/jobs/smartSearch",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "jobCounts": {
+      "active": 0,
+      "completed": 0,
+      "delayed": 0,
+      "failed": 0,
+      "paused": 0,
+      "waiting": 1
+    },
+    "queueStatus": {
+      "isActive": false,
+      "isPaused": false
+    }
+  }
+}

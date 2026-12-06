@@ -1,0 +1,27 @@
+{
+  "name": "bundled-api-key-a",
+  "group": "outside:bundled",
+  "method": "POST",
+  "path": "/api-keys",
+  "status": 201,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "apiKey": {
+      "createdAt": "2026-12-06T20:35:19.118Z",
+      "id": "dfaa608b-9e80-4241-8ad8-8601d40a1a57",
+      "name": "Pocket Photos",
+      "permissions": [
+        "all"
+      ],
+      "updatedAt": "2026-12-06T20:35:19.118Z"
+    },
+    "createdAt": "2026-12-06T20:35:19.118Z",
+    "id": "dfaa608b-9e80-4241-8ad8-8601d40a1a57",
+    "name": "Pocket Photos",
+    "permissions": [
+      "all"
+    ],
+    "secret": "\u003credacted\u003e",
+    "updatedAt": "2026-12-06T20:35:19.118Z"
+  }
+}

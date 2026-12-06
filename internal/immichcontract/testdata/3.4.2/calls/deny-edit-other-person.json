@@ -1,0 +1,11 @@
+{
+  "name": "deny-edit-other-person",
+  "group": "outside:permissions",
+  "method": "PUT",
+  "path": "/assets",
+  "status": 400,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "message": "Not found or no asset.update access"
+  }
+}

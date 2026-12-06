@@ -1,0 +1,28 @@
+{
+  "name": "bundled-create-user-b",
+  "group": "outside:bundled",
+  "method": "POST",
+  "path": "/admin/users",
+  "status": 201,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "avatarColor": "gray",
+    "clusterGroupId": "92d86cd8-989b-4b62-addd-2ef84dfceaec",
+    "createdAt": "2026-12-06T20:35:19.048Z",
+    "deletedAt": null,
+    "email": "boris@contract.invalid",
+    "id": "4427d9f4-726b-4a84-9c79-1a5294556011",
+    "isAdmin": false,
+    "license": null,
+    "name": "Boris",
+    "oauthId": "",
+    "profileChangedAt": "2026-12-06T20:35:19.048Z",
+    "profileImagePath": "",
+    "quotaSizeInBytes": null,
+    "quotaUsageInBytes": 0,
+    "shouldChangePassword": false,
+    "status": "active",
+    "storageLabel": null,
+    "updatedAt": "2026-12-06T20:35:19.048Z"
+  }
+}

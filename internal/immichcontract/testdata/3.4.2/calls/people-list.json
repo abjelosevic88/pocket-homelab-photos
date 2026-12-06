@@ -1,0 +1,14 @@
+{
+  "name": "people-list",
+  "group": "people",
+  "method": "GET",
+  "path": "/people?size=100\u0026page=1",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "hasNextPage": false,
+    "hidden": 0,
+    "people": [],
+    "total": 0
+  }
+}

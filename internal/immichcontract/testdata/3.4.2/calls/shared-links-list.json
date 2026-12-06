@@ -1,0 +1,97 @@
+{
+  "name": "shared-links-list",
+  "group": "collections",
+  "method": "GET",
+  "path": "/shared-links",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": [
+    {
+      "allowDownload": false,
+      "allowUpload": false,
+      "assets": [
+        {
+          "checksum": "Oee23/MNWip5zp5jG/FEts81qJg=",
+          "createdAt": "2026-12-06T20:35:19.234543+00:00",
+          "duplicateId": null,
+          "duration": null,
+          "fileCreatedAt": "2024-06-15T09:05:00+00:00",
+          "fileModifiedAt": "2024-06-15T09:05:00+00:00",
+          "hasMetadata": true,
+          "height": 683,
+          "id": "432afc90-9609-4a51-aa33-c2f02d640e0c",
+          "isArchived": false,
+          "isEdited": false,
+          "isFavorite": false,
+          "isOffline": false,
+          "isTrashed": false,
+          "libraryId": null,
+          "livePhotoVideoId": null,
+          "localDateTime": "2024-06-15T09:05:00+00:00",
+          "originalFileName": "IMG_0002.JPG",
+          "originalMimeType": "image/jpeg",
+          "originalPath": "/data/upload/f586a6bb-dd3c-4184-8805-5ceb8a60f085/f6/a3/f6a31480-68e7-49c2-a11e-ec2dca7cc008.JPG",
+          "ownerId": "f586a6bb-dd3c-4184-8805-5ceb8a60f085",
+          "people": [],
+          "resized": true,
+          "thumbhash": "KggSHYZqh4d/iHdoeFeHlpeAgwg3",
+          "type": "IMAGE",
+          "updatedAt": "2026-12-06T20:35:27.182467+00:00",
+          "visibility": "timeline",
+          "width": 1024
+        }
+      ],
+      "createdAt": "2026-12-06T20:35:40.977Z",
+      "description": null,
+      "expiresAt": "2099-01-01T00:00:00.000Z",
+      "id": "d15c0675-186f-4f8e-9c81-31528f36861c",
+      "key": "Rbr27nlwY1w33uV0ngYijp-lhRJGWtHfUye5FwagxsaUXyIok88yLpL4nLt9jZM0UVE",
+      "password": "\u003credacted\u003e",
+      "showMetadata": false,
+      "slug": null,
+      "type": "INDIVIDUAL",
+      "userId": "f586a6bb-dd3c-4184-8805-5ceb8a60f085"
+    },
+    {
+      "album": {
+        "albumName": "Summer 2024",
+        "albumThumbnailAssetId": "e4a9e5d3-3a58-4baa-a53f-f207a84b0b6f",
+        "albumUsers": [
+          {
+            "role": "owner",
+            "user": {
+              "avatarColor": "amber",
+              "email": "anna@contract.invalid",
+              "id": "f586a6bb-dd3c-4184-8805-5ceb8a60f085",
+              "name": "Anna",
+              "profileChangedAt": "2026-12-06T20:35:18.971629+00:00",
+              "profileImagePath": ""
+            }
+          }
+        ],
+        "assetCount": 0,
+        "createdAt": "2026-12-06T20:35:40.897363+00:00",
+        "description": "",
+        "hasSharedLink": true,
+        "id": "b40faf27-3795-4e9f-996f-453eddf9385d",
+        "isActivityEnabled": true,
+        "order": "desc",
+        "shared": true,
+        "updatedAt": "2026-12-06T20:35:40.951262+00:00"
+      },
+      "allowDownload": true,
+      "allowUpload": false,
+      "assets": [],
+      "createdAt": "2026-12-06T20:35:40.972Z",
+      "description": "For the family",
+      "expiresAt": null,
+      "id": "29dda3dd-32f4-46d4-8073-480904e99056",
+      "key": "JF_7clEJjdAQf6woox45TESluAyg-2j893YOv1ZCWlpYl2DQ44EkPrY2eCe3Msyym0k",
+      "password": null,
+      "showMetadata": true,
+      "slug": null,
+      "type": "ALBUM",
+      "userId": "f586a6bb-dd3c-4184-8805-5ceb8a60f085"
+    }
+  ]
+}

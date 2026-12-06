@@ -1,0 +1,18 @@
+{
+  "name": "timeline-buckets",
+  "group": "read",
+  "method": "GET",
+  "path": "/timeline/buckets?visibility=timeline\u0026isTrashed=false\u0026order=desc",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": [
+    {
+      "count": 3,
+      "timeBucket": "2024-06-01"
+    },
+    {
+      "count": 1,
+      "timeBucket": "2023-12-01"
+    }
+  ]
+}

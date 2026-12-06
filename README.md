@@ -77,6 +77,19 @@ administrator; everyone connects their own account there.
 
 The same [docker-compose.yml](docker-compose.yml) does both: the bundled Immich is its `immich` profile.
 
+### Which Immich versions
+
+| | Immich |
+| --- | --- |
+| Bundled (pinned, by image digest) | **3.4.2** |
+| Tested with an Immich you already run | **3.4.2** |
+
+The bundled Immich never moves to a release nobody has tested: a newer Pocket Photos brings a newer pin, and the
+pin is never lower than what your library already runs (Immich can't move its database back). An Immich you run
+yourself may be any version; outside the tested range Pocket Photos shows a small banner and keeps working. How the
+versions are tested, and how to roll an Immich update back: [docs/immich-versions.md](docs/immich-versions.md),
+[docs/immich-rollback.md](docs/immich-rollback.md).
+
 ## What it does
 
 **The library**

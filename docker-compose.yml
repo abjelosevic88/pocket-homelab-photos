@@ -45,8 +45,14 @@ services:
 
   # Immich, from its official images (the "immich" profile). Photos and videos are
   # kept in PHOTOS_FOLDER, the database in IMMICH_DB_DIR (local disk, not a network share).
+  #
+  # Every image is pinned to the exact Immich release this Pocket Photos was tested with
+  # (internal/immichpin/pin.json, by digest), so an Immich release nobody has tested can't
+  # reach you through a floating tag; a newer Pocket Photos brings a newer pin. Setting
+  # IMMICH_SERVER_IMAGE / IMMICH_ML_IMAGE yourself is at your own risk, and immich-pin-guard
+  # still refuses an Immich older than your library. See docs/immich-versions.md.
   immich-server:
-    image: ghcr.io/immich-app/immich-server:${IMMICH_VERSION:-release}
+    image: ${IMMICH_SERVER_IMAGE:-ghcr.io/immich-app/immich-server:v3.4.2@sha256:fc880c1bf665b4aab1e74c15e56ab871225989cd546536e6b77e771869af06bd}
     container_name: pocket-photos-immich
     profiles: [immich]
     restart: unless-stopped
@@ -67,11 +73,50 @@ services:
     # devices:
     #   - /dev/dri:/dev/dri
     depends_on:
-      - immich-redis
+      immich-redis:
+        condition: service_started
+      immich-database:
+        condition: service_started
+      immich-pin-guard:
+        condition: service_completed_successfully
+
+  # Runs before every start of Immich and exits: refuses an Immich older than the one that
+  # last opened this library, because Immich moves its database forward and can't move it back.
+  immich-pin-guard:
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23
+    container_name: pocket-photos-immich-pin-guard
+    profiles: [immich]
+    restart: "no"
+    environment:
+      PGHOST: immich-database
+      PGUSER: postgres
+      PGPASSWORD: ${DB_PASSWORD:-postgres}
+      PGDATABASE: immich
+      IMMICH_PIN: ${IMMICH_SERVER_IMAGE:-ghcr.io/immich-app/immich-server:v3.4.2@sha256:fc880c1bf665b4aab1e74c15e56ab871225989cd546536e6b77e771869af06bd}
+    entrypoint: ["/bin/bash", "-c"]
+    command:
+      - |
+        set -u
+        pin=$${IMMICH_PIN%@*}; pin=$${pin##*:}; pin=$${pin#v}
+        for i in $$(seq 1 60); do pg_isready -q && break; sleep 2; done
+        if ! known=$$(psql -XAtc "SELECT to_regclass('public.version_history') IS NOT NULL"); then
+          echo "immich-pin-guard: can't read Immich's database; not starting Immich"; exit 1
+        fi
+        have=""
+        if [ "$$known" = "t" ]; then have=$$(psql -XAtc "SELECT version FROM version_history" | sed 's/^v//' | sort -V | tail -n1); fi
+        if [ -z "$$have" ]; then echo "immich-pin-guard: new library; Immich $$pin may start"; exit 0; fi
+        case "$$pin" in ""|*[!0-9.]*) echo "immich-pin-guard: '$$pin' isn't an exact Immich release (x.y.z); not starting Immich on a library at $$have"; exit 1;; esac
+        if [ "$$(printf '%s\n%s\n' "$$have" "$$pin" | sort -V | tail -n1)" != "$$pin" ]; then
+          echo "immich-pin-guard: REFUSED. Immich $$pin is pinned, but this library was already opened by Immich $$have."
+          echo "Immich can't move its database back to an older version. Pin $$have or newer, or restore a backup taken with $$pin (docs/immich-rollback.md)."
+          exit 1
+        fi
+        echo "immich-pin-guard: library at $$have, Immich $$pin may start"
+    depends_on:
       - immich-database
 
   immich-machine-learning:
-    image: ghcr.io/immich-app/immich-machine-learning:${IMMICH_VERSION:-release}
+    image: ${IMMICH_ML_IMAGE:-ghcr.io/immich-app/immich-machine-learning:v3.4.2@sha256:739405742a79bd7447227c553bb62ed5491aa36acf00bc667af7f9c93b6fae91}
     container_name: pocket-photos-immich-ml
     profiles: [immich]
     restart: unless-stopped
@@ -79,7 +124,7 @@ services:
       - ${IMMICH_MODEL_DIR:-./immich/model-cache}:/cache
 
   immich-redis:
-    image: docker.io/valkey/valkey:9
+    image: docker.io/valkey/valkey:9@sha256:8e8d64b405ce18f41b8e5ee20aa4687a8ed0022d1298f2ce31cdcf3a76e09411
     container_name: pocket-photos-immich-redis
     profiles: [immich]
     restart: unless-stopped
@@ -87,7 +132,7 @@ services:
       test: redis-cli ping || exit 1
 
   immich-database:
-    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23
     container_name: pocket-photos-immich-db
     profiles: [immich]
     restart: unless-stopped

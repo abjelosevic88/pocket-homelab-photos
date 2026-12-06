@@ -1,0 +1,7 @@
+{
+  "name": "shared-link-revoke",
+  "group": "album-link",
+  "method": "DELETE",
+  "path": "/shared-links/d15c0675-186f-4f8e-9c81-31528f36861c",
+  "status": 204
+}

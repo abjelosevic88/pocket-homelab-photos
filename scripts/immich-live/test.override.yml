@@ -1,0 +1,28 @@
+# The live test stack: the Immich of the shipped docker-compose.yml (same pinned images, same
+# immich-pin-guard) on throwaway volumes, reachable on 127.0.0.1 for the tests. Used by run.sh;
+# the machine-learning models are kept between runs in an external volume.
+services:
+  immich-server:
+    container_name: pocket-photos-immichtest-server
+    ports:
+      - "127.0.0.1:${IMMICH_TEST_PORT:-18145}:2283"
+    volumes:
+      - photos:/data
+  immich-pin-guard:
+    container_name: pocket-photos-immichtest-pin-guard
+  immich-machine-learning:
+    container_name: pocket-photos-immichtest-ml
+    volumes:
+      - models:/cache
+  immich-redis:
+    container_name: pocket-photos-immichtest-redis
+  immich-database:
+    container_name: pocket-photos-immichtest-db
+    volumes:
+      - pgdata:/var/lib/postgresql/data
+volumes:
+  photos: {}
+  pgdata: {}
+  models:
+    external: true
+    name: pocket-photos-immichtest-models

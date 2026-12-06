@@ -1,0 +1,11 @@
+{
+  "name": "person-statistics",
+  "group": "person-media",
+  "method": "GET",
+  "path": "/people/c7f16cfa-9a03-4968-b88d-a1b00f738d49/statistics",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "assets": 0
+  }
+}

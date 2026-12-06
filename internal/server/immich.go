@@ -124,6 +124,9 @@ func (s *Server) handleConnection(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	out := map[string]any{"connected": true, "user": user, "via": c.Via, "public_url": c.Public, "server_configured": s.cfg.ImmichURL != "", "core": s.core.Configured(), "bundled": s.bundledOn()}
+	if compat := s.immichCompat(r.Context(), c); compat != nil {
+		out["immich"] = compat // the version check behind the "hasn't been tested" banner
+	}
 	if c.Via == "bundled" {
 		// their own login, for Immich's phone app where its port is published
 		if email, pw := s.bundledLogin(r.Context(), u.ID); email != "" {
@@ -195,7 +198,11 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, e, "save connection")
 		return
 	}
-	writeJSON(w, 200, map[string]bool{"connected": true})
+	out := map[string]any{"connected": true}
+	if compat := s.immichCompat(r.Context(), c); compat != nil {
+		out["immich"] = compat
+	}
+	writeJSON(w, 200, out)
 }
 func (s *Server) handleDisconnect(w http.ResponseWriter, r *http.Request) {
 	_, e := s.store.DB.ExecContext(r.Context(), `DELETE FROM connections WHERE user_id=?`, actorID(r.Context()))
@@ -266,8 +273,44 @@ func (s *Server) handleImmich(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 502, "Immich request failed; check the server connection")
 		return
 	}
+	// Immich answers some media reads with a redirect to another of its routes (a full-size
+	// picture of a JPEG is the original itself). The browser can't follow it to Immich, so
+	// follow it here, once, when it stays on this Immich and on a route the proxy allows.
+	if next := s.immichRedirect(c, r.Method, res); next != "" {
+		res.Body.Close()
+		if res, e = s.upstream(r.Context(), c, http.MethodGet, next, nil, r.Header); e != nil {
+			writeErr(w, 502, "Immich request failed; check the server connection")
+			return
+		}
+	}
 	defer res.Body.Close()
 	relay(w, res)
+}
+
+// immichRedirect is the path (below /api, with its query) a GET's redirect points to, or ""
+// when it isn't a redirect to an allowed route of the same Immich.
+func (s *Server) immichRedirect(c *connection, method string, res *http.Response) string {
+	switch res.StatusCode {
+	case http.StatusMovedPermanently, http.StatusFound, http.StatusSeeOther, http.StatusTemporaryRedirect, http.StatusPermanentRedirect:
+	default:
+		return ""
+	}
+	loc, err := res.Location()
+	if method != http.MethodGet || err != nil {
+		return ""
+	}
+	base, err := url.Parse(c.Base)
+	if err != nil || loc.Host != base.Host || !strings.HasPrefix(loc.Path, base.Path+"/") {
+		return ""
+	}
+	path := strings.TrimPrefix(loc.Path, base.Path)
+	if !allowedImmich(http.MethodGet, path) {
+		return ""
+	}
+	if loc.RawQuery != "" {
+		path += "?" + loc.RawQuery
+	}
+	return path
 }
 func relay(w http.ResponseWriter, res *http.Response) {
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")

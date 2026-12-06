@@ -1,0 +1,12 @@
+{
+  "name": "person-thumbnail",
+  "group": "person-media",
+  "method": "GET",
+  "path": "/people/c7f16cfa-9a03-4968-b88d-a1b00f738d49/thumbnail",
+  "status": 404,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "message": "Not Found"
+  },
+  "skipped": "Immich answered 404"
+}

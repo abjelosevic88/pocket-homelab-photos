@@ -1,0 +1,9 @@
+{
+  "name": "thumbnail-fullsize",
+  "group": "asset-media",
+  "method": "GET",
+  "path": "/assets/e4a9e5d3-3a58-4baa-a53f-f207a84b0b6f/thumbnail?size=fullsize",
+  "status": 302,
+  "content_type": "text/plain; charset=utf-8",
+  "location": "original?"
+}

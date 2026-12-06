@@ -1,0 +1,27 @@
+{
+  "name": "edits-save",
+  "group": "asset-edits",
+  "method": "PUT",
+  "path": "/assets/e4a9e5d3-3a58-4baa-a53f-f207a84b0b6f/edits",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "assetId": "e4a9e5d3-3a58-4baa-a53f-f207a84b0b6f",
+    "edits": [
+      {
+        "action": "rotate",
+        "id": "22c7284c-5eee-4a64-82b0-907b0bb5b1d7",
+        "parameters": {
+          "angle": 90
+        }
+      },
+      {
+        "action": "mirror",
+        "id": "1e1e835a-fbff-4a62-bd18-22dbe9e0a478",
+        "parameters": {
+          "axis": "horizontal"
+        }
+      }
+    ]
+  }
+}

@@ -1,0 +1,28 @@
+{
+  "name": "connect-users-me",
+  "group": "read",
+  "method": "GET",
+  "path": "/users/me",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "avatarColor": "amber",
+    "clusterGroupId": "c7b01545-e1f1-4fb1-9d14-f8ce539f2551",
+    "createdAt": "2026-12-06T20:35:18.971Z",
+    "deletedAt": null,
+    "email": "anna@contract.invalid",
+    "id": "f586a6bb-dd3c-4184-8805-5ceb8a60f085",
+    "isAdmin": false,
+    "license": null,
+    "name": "Anna",
+    "oauthId": "",
+    "profileChangedAt": "2026-12-06T20:35:18.971Z",
+    "profileImagePath": "",
+    "quotaSizeInBytes": null,
+    "quotaUsageInBytes": 0,
+    "shouldChangePassword": false,
+    "status": "active",
+    "storageLabel": null,
+    "updatedAt": "2026-12-06T20:35:18.971Z"
+  }
+}

@@ -1,0 +1,15 @@
+{
+  "name": "geocode",
+  "group": "outside:geocode",
+  "method": "GET",
+  "path": "/map/reverse-geocode?lat=43.296700\u0026lon=17.017800",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": [
+    {
+      "city": "Makarska",
+      "country": "Croatia",
+      "state": "Split-Dalmatia"
+    }
+  ]
+}

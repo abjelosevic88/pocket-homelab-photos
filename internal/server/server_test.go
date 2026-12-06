@@ -76,6 +76,9 @@ func TestPrivateLibraryRequiresAuthentication(t *testing.T) {
 func TestConnectionsAreEncryptedAndIsolated(t *testing.T) {
 	var keys []string
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if answerImmichVersion(w, r) {
+			return
+		}
 		keys = append(keys, r.Header.Get("x-api-key"))
 		if r.URL.Path != "/api/users/me" {
 			t.Errorf("path %s", r.URL.Path)
@@ -116,6 +119,9 @@ func TestConnectionsAreEncryptedAndIsolated(t *testing.T) {
 func TestProxyPreservesRangeButStripsBrowserCredentials(t *testing.T) {
 	const id = "12345678-1234-4234-8234-123456789abc"
 	up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if answerImmichVersion(w, r) {
+			return
+		}
 		if r.URL.Path == "/api/users/me" {
 			writeJSON(w, 200, map[string]string{"id": "a"})
 			return
@@ -282,6 +288,9 @@ func TestSourceImportUsesDelegatedReadAndKeepsSourceUnchanged(t *testing.T) {
 			}))
 			defer coreServer.Close()
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if answerImmichVersion(w, r) {
+					return
+				}
 				if r.URL.Path == "/api/users/me" {
 					writeJSON(w, 200, map[string]string{"id": "a"})
 					return
@@ -326,6 +335,9 @@ func TestCoreImmichRevocation(t *testing.T) {
 			var blocked atomic.Bool
 			var upstreamCalls atomic.Int32
 			up := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if answerImmichVersion(w, r) {
+					return
+				}
 				upstreamCalls.Add(1)
 				writeJSON(w, 200, map[string]string{"id": "test-user"})
 			}))
@@ -375,4 +387,14 @@ func TestCoreImmichRevocation(t *testing.T) {
 			}
 		})
 	}
+}
+
+// answerImmichVersion answers GET /api/server/version as Immich does (Pocket asks it when a
+// person connects, for the "hasn't been tested" banner), so hand-made fakes can ignore it.
+func answerImmichVersion(w http.ResponseWriter, r *http.Request) bool {
+	if r.URL.Path != "/api/server/version" {
+		return false
+	}
+	writeJSON(w, 200, map[string]any{"major": 3, "minor": 4, "patch": 2, "prerelease": nil})
+	return true
 }

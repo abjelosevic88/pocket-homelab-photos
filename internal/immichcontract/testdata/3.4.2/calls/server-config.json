@@ -1,0 +1,23 @@
+{
+  "name": "server-config",
+  "group": "read",
+  "method": "GET",
+  "path": "/server/config",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "externalDomain": "",
+    "isInitialized": true,
+    "isOnboarded": false,
+    "loginPageMessage": "",
+    "maintenanceMode": false,
+    "mapDarkStyleUrl": "https://tiles.immich.cloud/v1/style/dark.json",
+    "mapLightStyleUrl": "https://tiles.immich.cloud/v1/style/light.json",
+    "minFaces": 3,
+    "oauthAccountManagementUrl": "",
+    "oauthButtonText": "Login with OAuth",
+    "publicUsers": true,
+    "trashDays": 30,
+    "userDeleteDelay": 7
+  }
+}

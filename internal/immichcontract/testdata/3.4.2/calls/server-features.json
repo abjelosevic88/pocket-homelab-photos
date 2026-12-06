@@ -1,0 +1,27 @@
+{
+  "name": "server-features",
+  "group": "read",
+  "method": "GET",
+  "path": "/server/features",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "backups": false,
+    "configFile": false,
+    "duplicateDetection": true,
+    "email": false,
+    "facialRecognition": true,
+    "importFaces": false,
+    "map": true,
+    "oauth": false,
+    "oauthAutoLaunch": false,
+    "ocr": true,
+    "passwordLogin": true,
+    "realtimeTranscoding": false,
+    "reverseGeocoding": true,
+    "search": true,
+    "sidecar": true,
+    "smartSearch": true,
+    "trash": true
+  }
+}

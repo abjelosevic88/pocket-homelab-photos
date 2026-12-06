@@ -1,0 +1,13 @@
+[Unit]
+Description=Pocket Photos: nightly live Immich test (pin, tested range, candidate upgrade)
+Wants=network-online.target
+After=network-online.target docker.service
+
+[Service]
+Type=oneshot
+# The bundled install an upgrade test starts from (only IMMICH_SERVER_IMAGE is read).
+Environment=IMMICH_PRODUCTION_ENV=%h/pocket-photos/.env
+ExecStart=%h/Projects/pocket-homelab-photos/scripts/immich-live/nightly.sh
+Nice=10
+IOSchedulingClass=idle
+TimeoutStartSec=3h

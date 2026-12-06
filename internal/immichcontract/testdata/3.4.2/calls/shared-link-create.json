@@ -1,0 +1,23 @@
+{
+  "name": "shared-link-create",
+  "group": "collections",
+  "method": "POST",
+  "path": "/shared-links",
+  "status": 201,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "allowDownload": true,
+    "allowUpload": false,
+    "assets": [],
+    "createdAt": "2026-12-06T20:35:40.972Z",
+    "description": "For the family",
+    "expiresAt": null,
+    "id": "29dda3dd-32f4-46d4-8073-480904e99056",
+    "key": "JF_7clEJjdAQf6woox45TESluAyg-2j893YOv1ZCWlpYl2DQ44EkPrY2eCe3Msyym0k",
+    "password": null,
+    "showMetadata": true,
+    "slug": null,
+    "type": "ALBUM",
+    "userId": "f586a6bb-dd3c-4184-8805-5ceb8a60f085"
+  }
+}

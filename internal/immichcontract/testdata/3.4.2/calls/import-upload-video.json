@@ -1,0 +1,12 @@
+{
+  "name": "import-upload-video",
+  "group": "assets",
+  "method": "POST",
+  "path": "/assets",
+  "status": 201,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "id": "dbb2ca60-ceae-4ddd-a22e-3b0d51a43c0b",
+    "status": "created"
+  }
+}

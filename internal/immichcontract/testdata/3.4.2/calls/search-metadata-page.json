@@ -1,0 +1,55 @@
+{
+  "name": "search-metadata-page",
+  "group": "search",
+  "method": "POST",
+  "path": "/search/metadata",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "albums": {
+      "count": 0,
+      "facets": [],
+      "items": [],
+      "total": 0
+    },
+    "assets": {
+      "count": 1,
+      "facets": [],
+      "items": [
+        {
+          "checksum": "tiHN65UeHKOgjCAHtLz7G4tZbdo=",
+          "createdAt": "2026-12-06T20:35:19.261Z",
+          "duplicateId": null,
+          "duration": 2000,
+          "fileCreatedAt": "2024-06-15T09:06:00.000Z",
+          "fileModifiedAt": "2024-06-15T09:06:00.000Z",
+          "hasMetadata": true,
+          "height": 240,
+          "id": "dbb2ca60-ceae-4ddd-a22e-3b0d51a43c0b",
+          "isArchived": false,
+          "isEdited": false,
+          "isFavorite": false,
+          "isOffline": false,
+          "isTrashed": false,
+          "libraryId": null,
+          "livePhotoVideoId": null,
+          "localDateTime": "2024-06-15T09:06:00.000Z",
+          "originalFileName": "MVI_0004.MP4",
+          "originalMimeType": "video/mp4",
+          "originalPath": "/data/upload/f586a6bb-dd3c-4184-8805-5ceb8a60f085/c2/80/c280c107-c71d-40de-99af-b9af5a6c7a28.MP4",
+          "ownerId": "f586a6bb-dd3c-4184-8805-5ceb8a60f085",
+          "people": [],
+          "resized": true,
+          "thumbhash": "4PcNLYaFgXB3d3dHZ4iIeHAoyK+Y",
+          "type": "VIDEO",
+          "updatedAt": "2026-12-06T20:35:28.189Z",
+          "visibility": "timeline",
+          "width": 320
+        }
+      ],
+      "nextCursor": "eyJvZmZzZXQiOjF9",
+      "nextPage": null,
+      "total": 1
+    }
+  }
+}

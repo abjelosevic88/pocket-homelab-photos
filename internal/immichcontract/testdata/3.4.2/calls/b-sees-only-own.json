@@ -1,0 +1,55 @@
+{
+  "name": "b-sees-only-own",
+  "group": "search",
+  "method": "POST",
+  "path": "/search/metadata",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "albums": {
+      "count": 0,
+      "facets": [],
+      "items": [],
+      "total": 0
+    },
+    "assets": {
+      "count": 1,
+      "facets": [],
+      "items": [
+        {
+          "checksum": "Oee23/MNWip5zp5jG/FEts81qJg=",
+          "createdAt": "2026-12-06T20:35:19.276Z",
+          "duplicateId": null,
+          "duration": null,
+          "fileCreatedAt": "2022-01-02T10:00:00.000Z",
+          "fileModifiedAt": "2022-01-02T10:00:00.000Z",
+          "hasMetadata": true,
+          "height": 683,
+          "id": "dbdcb938-bdf0-4fc2-91e3-9f51ef9e2353",
+          "isArchived": false,
+          "isEdited": false,
+          "isFavorite": false,
+          "isOffline": false,
+          "isTrashed": false,
+          "libraryId": null,
+          "livePhotoVideoId": null,
+          "localDateTime": "2022-01-02T10:00:00.000Z",
+          "originalFileName": "B_0001.JPG",
+          "originalMimeType": "image/jpeg",
+          "originalPath": "/data/upload/4427d9f4-726b-4a84-9c79-1a5294556011/10/4d/104dc4d1-21a1-4c4c-a71d-052c875afde4.JPG",
+          "ownerId": "4427d9f4-726b-4a84-9c79-1a5294556011",
+          "people": [],
+          "resized": true,
+          "thumbhash": "KggSHYZqh4d/iHdoeFeHlpeAgwg3",
+          "type": "IMAGE",
+          "updatedAt": "2026-12-06T20:35:27.405Z",
+          "visibility": "timeline",
+          "width": 1024
+        }
+      ],
+      "nextCursor": null,
+      "nextPage": null,
+      "total": 1
+    }
+  }
+}

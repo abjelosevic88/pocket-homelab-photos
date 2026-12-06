@@ -1,0 +1,10 @@
+{
+  "name": "original",
+  "group": "asset-media",
+  "method": "GET",
+  "path": "/assets/e4a9e5d3-3a58-4baa-a53f-f207a84b0b6f/original",
+  "status": 200,
+  "content_type": "image/jpeg",
+  "accept_ranges": "bytes",
+  "media_length": 63912
+}

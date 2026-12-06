@@ -1,0 +1,11 @@
+{
+  "name": "deny-thumbnail-other-person",
+  "group": "outside:permissions",
+  "method": "GET",
+  "path": "/assets/e4a9e5d3-3a58-4baa-a53f-f207a84b0b6f/thumbnail?size=preview",
+  "status": 400,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "message": "Not found or no asset.view access"
+  }
+}

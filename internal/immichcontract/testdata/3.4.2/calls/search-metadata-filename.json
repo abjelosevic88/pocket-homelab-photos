@@ -1,0 +1,79 @@
+{
+  "name": "search-metadata-filename",
+  "group": "search",
+  "method": "POST",
+  "path": "/search/metadata",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "albums": {
+      "count": 0,
+      "facets": [],
+      "items": [],
+      "total": 0
+    },
+    "assets": {
+      "count": 1,
+      "facets": [],
+      "items": [
+        {
+          "checksum": "Oee23/MNWip5zp5jG/FEts81qJg=",
+          "createdAt": "2026-12-06T20:35:19.234Z",
+          "duplicateId": null,
+          "duration": null,
+          "exifInfo": {
+            "city": null,
+            "country": null,
+            "dateTimeOriginal": "2024-06-15T09:05:00+00:00",
+            "description": "",
+            "exifImageHeight": 683,
+            "exifImageWidth": 1024,
+            "exposureTime": null,
+            "fNumber": null,
+            "fileSizeInByte": 63462,
+            "focalLength": null,
+            "iso": null,
+            "latitude": null,
+            "lensModel": null,
+            "longitude": null,
+            "make": null,
+            "model": null,
+            "modifyDate": "2024-06-15T09:05:00+00:00",
+            "orientation": null,
+            "projectionType": null,
+            "rating": null,
+            "state": null,
+            "timeZone": null
+          },
+          "fileCreatedAt": "2024-06-15T09:05:00.000Z",
+          "fileModifiedAt": "2024-06-15T09:05:00.000Z",
+          "hasMetadata": true,
+          "height": 683,
+          "id": "432afc90-9609-4a51-aa33-c2f02d640e0c",
+          "isArchived": false,
+          "isEdited": false,
+          "isFavorite": false,
+          "isOffline": false,
+          "isTrashed": false,
+          "libraryId": null,
+          "livePhotoVideoId": null,
+          "localDateTime": "2024-06-15T09:05:00.000Z",
+          "originalFileName": "IMG_0002.JPG",
+          "originalMimeType": "image/jpeg",
+          "originalPath": "/data/upload/f586a6bb-dd3c-4184-8805-5ceb8a60f085/f6/a3/f6a31480-68e7-49c2-a11e-ec2dca7cc008.JPG",
+          "ownerId": "f586a6bb-dd3c-4184-8805-5ceb8a60f085",
+          "people": [],
+          "resized": true,
+          "thumbhash": "KggSHYZqh4d/iHdoeFeHlpeAgwg3",
+          "type": "IMAGE",
+          "updatedAt": "2026-12-06T20:35:27.182Z",
+          "visibility": "timeline",
+          "width": 1024
+        }
+      ],
+      "nextCursor": null,
+      "nextPage": null,
+      "total": 1
+    }
+  }
+}

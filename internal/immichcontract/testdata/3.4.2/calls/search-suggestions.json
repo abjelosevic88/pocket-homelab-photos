@@ -1,0 +1,11 @@
+{
+  "name": "search-suggestions",
+  "group": "read",
+  "method": "GET",
+  "path": "/search/suggestions?type=country",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": [
+    "Croatia"
+  ]
+}

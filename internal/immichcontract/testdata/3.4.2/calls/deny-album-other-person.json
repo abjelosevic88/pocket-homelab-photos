@@ -1,0 +1,11 @@
+{
+  "name": "deny-album-other-person",
+  "group": "outside:permissions",
+  "method": "GET",
+  "path": "/albums/b40faf27-3795-4e9f-996f-453eddf9385d",
+  "status": 400,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "message": "Not found or no album.read access"
+  }
+}

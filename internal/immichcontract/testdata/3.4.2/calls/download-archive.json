@@ -1,0 +1,9 @@
+{
+  "name": "download-archive",
+  "group": "download",
+  "method": "POST",
+  "path": "/download/archive",
+  "status": 200,
+  "content_type": "application/octet-stream",
+  "media_length": 64050
+}

@@ -1,0 +1,13 @@
+{
+  "name": "album-statistics",
+  "group": "read",
+  "method": "GET",
+  "path": "/albums/statistics",
+  "status": 200,
+  "content_type": "application/json; charset=utf-8",
+  "json": {
+    "notShared": 0,
+    "owned": 0,
+    "shared": 0
+  }
+}
