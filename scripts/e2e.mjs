@@ -61,14 +61,29 @@ let assets = photos
 let albums = [...new Set(photos.flatMap(p => p.albums))].map((name, i) => ({ id: uuid('c', i + 1), albumName: name, description: '', shared: name === 'Norway 2026' }))
 const albumDto = a => {
   const list = assets.filter(x => !x.isTrashed && x.albums.includes(a.albumName))
-  const dates = list.map(x => x.localDateTime).sort()
-  return { ...a, assetCount: list.length, albumThumbnailAssetId: list[0]?.id ?? null, startDate: dates[0], endDate: dates.at(-1) }
+  const dates = list.map(x => x.localDateTime.slice(0, 19)).sort()
+  return { id: a.id, name: a.albumName, description: a.description || undefined, count: list.length, cover_id: list[0]?.id, shared: a.shared, start: dates[0], end: dates.at(-1) }
 }
 let shares = [{ id: uuid('d', 1), key: 'k7Hq2vNw9', slug: null, type: 'ALBUM', description: 'Norway, for the family', password: null, expiresAt: new Date(Date.now() + 20 * 864e5).toISOString(), allowDownload: true, showMetadata: false }]
 const today = new Date()
 const md = today.toISOString().slice(5, 10)
 const memoryAssets = assets.filter(a => a.localDateTime.slice(5, 10) === md && a.localDateTime.slice(0, 4) < String(today.getFullYear()))
-const dto = a => { const { file, albums: _a, createdAt: _c, ...rest } = a; return rest }
+// Pocket's shapes (sdk/photos.go), as Pocket Photos' Immich driver gives them
+const durationMS = d => { const m = /^(\d+):(\d+):([\d.]+)$/.exec(d || ''); return m ? Math.round((+m[1] * 3600 + +m[2] * 60 + +m[3]) * 1000) : undefined }
+const pa = a => ({
+  id: a.id, kind: a.type === 'VIDEO' ? 'video' : 'image', name: a.originalFileName, mime: a.type === 'VIDEO' ? 'video/quicktime' : 'image/jpeg',
+  taken_at: a.localDateTime.slice(0, 19), taken: a.fileCreatedAt, added_at: a.createdAt, favorite: a.isFavorite, archived: a.visibility === 'archive', trashed: a.isTrashed,
+  width: a.width, height: a.height, duration_ms: a.type === 'VIDEO' ? durationMS(a.duration) : undefined, description: a.exifInfo.description || undefined,
+  rating: a.exifInfo.rating || undefined, size: a.exifInfo.fileSizeInByte,
+  place: { city: a.exifInfo.city, country: a.exifInfo.country, lat: a.exifInfo.latitude, lon: a.exifInfo.longitude },
+  camera: { make: a.exifInfo.make, model: a.exifInfo.model, lens: a.exifInfo.lensModel, f_number: a.exifInfo.fNumber, exposure: a.exifInfo.exposureTime, iso: a.exifInfo.iso, focal_length: a.exifInfo.focalLength },
+  people: a.people,
+})
+const linkDto = s => {
+  const al = s.type === 'ALBUM' ? (albums.find(a => a.id === s.albumId) || albums.find(a => a.albumName === 'Norway 2026') || albums[0]) : null
+  const ids = al ? undefined : s.assetIds || []
+  return { id: s.id, url: 'https://immich.example.com/share/' + s.key, kind: al ? 'album' : 'photos', label: s.description || undefined, protected: !!s.password, expires_at: s.expiresAt || undefined, allow_download: s.allowDownload, show_metadata: s.showMetadata, album_id: al?.id, album_name: al?.albumName, cover_id: al ? albumDto(al).cover_id : ids[0], ids }
+}
 
 const pick = (file, i) => { const p = photos.find(x => x.file === file); return p && { name: p.title + '.jpg', path: '/' + file, file, mime: 'image/jpeg', size: 2_100_000 + i * 310_000, modified: p.takenAt } }
 const sourceFiles = [
@@ -142,106 +157,107 @@ async function handle(route) {
   let m
 
   // images
-  if ((m = /^\/immich\/assets\/([\w-]+)\/(thumbnail|original)$/.exec(p))) { const a = byId(m[1]); return a ? image('photos/' + a.file) : none() }
-  if ((m = /^\/immich\/people\/([\w-]+)\/thumbnail$/.exec(p))) { const x = people.find(y => y.id === m[1]); return x ? image(`faces/${x.slug}.jpg`) : none() }
-  if (/\/video\/playback$/.test(p)) return none()
+  if ((m = /^\/photos\/assets\/([\w-]+)\/(thumbnail|original)$/.exec(p))) { const a = byId(m[1]); return a ? image('photos/' + a.file) : none() }
+  if ((m = /^\/photos\/people\/([\w-]+)\/thumbnail$/.exec(p))) { const x = people.find(y => y.id === m[1]); return x ? image(`faces/${x.slug}.jpg`) : none() }
+  if (/^\/photos\/assets\/[\w-]+\/video$/.test(p)) return none()
   if (p === '/sources/files/fs/thumb' || p === '/sources/files/fs/raw') { const f = sourceFiles.find(x => x.path === u.searchParams.get('path')); return f?.file ? image('photos/' + f.file) : none() }
   if ((m = /^\/sources\/documents\/documents\/(\d+)\/(thumb|download)$/.exec(p))) { const d = documents.find(x => x.id === +m[1]); return d ? image('photos/' + d.file) : none() }
 
   // Photos itself
   if (p === '/auth/status') return json({ needs_setup: false, auth_mode: 'local', authenticated: true, version, title: 'Pocket Photos', core_configured: true, oidc: true, oidc_name: 'Pocket Core', user: { id: 1, name: 'Ana Petrović', email: 'ana@example.com', username: 'ana', role: 'admin' } })
-  if (p === '/connection') return json({ connected: true, via: 'core', core: true, public_url: 'https://immich.example.com', server_configured: true, user: { name: 'Ana Petrović', email: 'ana@example.com', quotaSizeInBytes: 500 * 1024 ** 3, quotaUsageInBytes: 86.4 * 1024 ** 3 } })
+  if (p === '/connection') return json({ connected: true, via: 'core', core: true, driver: 'immich-external', public_url: 'https://immich.example.com', server_configured: true, user: { name: 'Ana Petrović', email: 'ana@example.com', quota_bytes: 500 * 1024 ** 3, used_bytes: 86.4 * 1024 ** 3 } })
   if (p === '/client-error') return json({})
 
-  // Immich
-  if (p === '/immich/assets/statistics') { const live = assets.filter(a => !a.isTrashed && a.visibility === 'timeline'); return json({ images: live.filter(a => a.type === 'IMAGE').length, videos: live.filter(a => a.type === 'VIDEO').length, total: live.length }) }
-  if (p === '/immich/timeline/buckets') {
+  // the library, in Pocket's contract (docs/library.md)
+  const live = () => assets.filter(a => !a.isTrashed && a.visibility === 'timeline')
+  if (p === '/photos/features') return json({ contract: 'photos/v1', driver: 'immich-external', features: Object.fromEntries(['smart_search', 'faces', 'ocr', 'memories', 'map', 'shared_links', 'viewer_edits', 'stacks', 'phone_backup', 'trash'].map(k => [k, { status: 'ok' }])) })
+  if (p === '/photos/stats') return json({ images: live().filter(a => a.type === 'IMAGE').length, videos: live().filter(a => a.type === 'VIDEO').length, total: live().length })
+  if (p === '/photos/timeline') {
     const buckets = new Map()
-    for (const a of assets.filter(a => !a.isTrashed && a.visibility === 'timeline')) {
-      const timeBucket = a.localDateTime.slice(0, 7) + '-01T00:00:00.000Z'
-      buckets.set(timeBucket, (buckets.get(timeBucket) || 0) + 1)
-    }
-    return json([...buckets].map(([timeBucket, count]) => ({ timeBucket, count })).sort((a, b) => b.timeBucket.localeCompare(a.timeBucket)))
+    for (const a of live()) { const date = a.localDateTime.slice(0, 7) + '-01'; buckets.set(date, (buckets.get(date) || 0) + 1) }
+    return json([...buckets].map(([date, count]) => ({ date, count })).sort((a, b) => b.date.localeCompare(a.date)))
   }
-  if (p === '/immich/search/metadata' || p === '/immich/search/smart') {
-    // Immich rejects legacy page pagination when structured filters are present.
-    if (p === '/immich/search/smart' && body?.filter && 'page' in body) return json({ message: 'Deprecated field page cannot be combined with filter' }, 400)
-    const f = body?.filter || {}
-    let items = assets.filter(a => (f.trashedAt && 'ne' in f.trashedAt ? a.isTrashed : !a.isTrashed))
-    if (f.takenAt?.lt) items = items.filter(a => a.fileCreatedAt < f.takenAt.lt)
-    if (f.takenAt?.gte) items = items.filter(a => a.fileCreatedAt >= f.takenAt.gte)
-    if (f.takenAt?.lte) items = items.filter(a => a.fileCreatedAt <= f.takenAt.lte)
-    if (f.visibility) items = items.filter(a => a.visibility === f.visibility.eq)
-    if (f.isFavorite) items = items.filter(a => a.isFavorite === f.isFavorite.eq)
-    if (f.type) items = items.filter(a => a.type === f.type.eq)
-    if (f.albumIds) { const al = albums.find(x => x.id === f.albumIds.any[0]); items = items.filter(a => al && a.albums.includes(al.albumName)) }
-    if (f.personIds) items = items.filter(a => a.people.some(x => f.personIds.any.includes(x.id)))
-    if (f.city) items = items.filter(a => a.exifInfo.city === f.city.eq)
-    if (f.originalFileName) { const s = f.originalFileName.like.replaceAll('%', '').toLowerCase(); items = items.filter(a => a.originalFileName.toLowerCase().includes(s)) }
-    if (p.endsWith('/smart')) {
-      const words = String(body.query || '').toLowerCase().split(/\s+/).filter(Boolean)
+  if (p === '/photos/search') {
+    const q = body || {}
+    let items = assets.filter(a => (q.trashed ? a.isTrashed : !a.isTrashed))
+    if (q.archived === true) items = items.filter(a => a.visibility === 'archive')
+    else if (q.archived === false || (!q.trashed && !q.album_id && !q.person_id && !q.city && !q.text)) items = items.filter(a => a.visibility === 'timeline')
+    if (q.before) items = items.filter(a => a.fileCreatedAt < q.before)
+    if (q.from) items = items.filter(a => a.fileCreatedAt >= q.from)
+    if (q.until) items = items.filter(a => a.fileCreatedAt <= q.until)
+    if (q.favorite !== undefined) items = items.filter(a => a.isFavorite === q.favorite)
+    if (q.kind) items = items.filter(a => a.type === q.kind.toUpperCase())
+    if (q.album_id) { const al = albums.find(x => x.id === q.album_id); items = items.filter(a => al && a.albums.includes(al.albumName)) }
+    if (q.person_id) items = items.filter(a => a.people.some(x => x.id === q.person_id))
+    if (q.city) items = items.filter(a => a.exifInfo.city === q.city)
+    const text = String(q.text || '').toLowerCase()
+    if (text && q.match === 'filename') items = items.filter(a => a.originalFileName.toLowerCase().includes(text))
+    else if (text) {
+      const words = text.split(/\s+/).filter(Boolean)
       items = items.filter(a => words.some(w => `${a.exifInfo.description} ${a.exifInfo.city} ${a.exifInfo.country} ${a.albums.join(' ')}`.toLowerCase().includes(w)))
-    } else {
-      const field = body?.orderBy?.field === 'createdAt' ? 'createdAt' : 'localDateTime'
-      items = items.slice().sort((a, b) => (body?.orderBy?.direction === 'asc' ? 1 : -1) * a[field].localeCompare(b[field]))
     }
-    return json({ assets: { items: items.map(dto), nextCursor: null, nextPage: null, total: items.length }, albums: { items: [] } })
+    if (!text || q.match !== 'smart') {
+      const field = q.sort === 'added' ? 'createdAt' : 'localDateTime'
+      items = items.slice().sort((a, b) => (q.order === 'asc' ? 1 : -1) * a[field].localeCompare(b[field]))
+    }
+    return json({ items: items.map(pa) })
   }
-  if (/^\/immich\/assets\/[\w-]+\/edits$/.test(p)) return json({ edits: [] })
-  if ((m = /^\/immich\/assets\/([\w-]+)$/.exec(p))) {
+  if (/^\/photos\/assets\/[\w-]+\/edits$/.test(p)) return method === 'GET' ? json({ edits: [] }) : route.fulfill({ status: 204 })
+  if (p === '/photos/assets/trash') { for (const a of assets.filter(x => body.ids.includes(x.id))) { if (body.force) assets = assets.filter(x => x !== a); else a.isTrashed = true } return route.fulfill({ status: 204 }) }
+  if (p === '/photos/assets/restore') { assets.filter(a => body.ids.includes(a.id)).forEach(a => { a.isTrashed = false }); return route.fulfill({ status: 204 }) }
+  const patch = (a, b) => {
+    if (b.favorite !== undefined) a.isFavorite = b.favorite
+    if (b.archived !== undefined) a.visibility = b.archived ? 'archive' : 'timeline'
+    if (b.description !== undefined) a.exifInfo.description = b.description
+    if (b.rating !== undefined) a.exifInfo.rating = b.rating
+  }
+  if ((m = /^\/photos\/assets\/([\w-]+)$/.exec(p))) {
     const a = byId(m[1])
     if (!a) return none()
-    if (method === 'PUT') {
-      if (body.description !== undefined) a.exifInfo.description = body.description
-      if (body.rating !== undefined) a.exifInfo.rating = body.rating
-      for (const k of ['isFavorite', 'visibility']) if (body[k] !== undefined) a[k] = body[k]
-    }
-    return json(dto(a))
+    if (method === 'PATCH') patch(a, body)
+    return json(pa(a))
   }
-  if (p === '/immich/assets' && method === 'POST') return json({ id: uuid('e', 1), status: 'created' }, 201)
-  if (p === '/immich/assets' && body?.ids) {
-    for (const a of assets.filter(x => body.ids.includes(x.id))) {
-      if (method === 'DELETE') { if (body.force) assets = assets.filter(x => x !== a); else a.isTrashed = true }
-      else for (const k of ['isFavorite', 'visibility']) if (body[k] !== undefined) a[k] = body[k]
-    }
-    return route.fulfill({ status: 204 })
-  }
-  if (p === '/immich/trash/restore/assets') { assets.filter(a => body.ids.includes(a.id)).forEach(a => { a.isTrashed = false }); return json({ count: body.ids.length }) }
-  if (p === '/immich/download/archive') return route.fulfill({ status: 200, contentType: 'application/zip', body: Buffer.from('PK\x05\x06' + '\0'.repeat(18), 'binary') })
-  if (p === '/immich/albums' && method === 'POST') {
-    const a = { id: uuid('c', albums.length + 1), albumName: body.albumName, description: body.description || '', shared: false }
+  if (p === '/photos/assets' && method === 'POST') return json({ id: uuid('e', 1) }, 201)
+  if (p === '/photos/assets' && method === 'PATCH') { for (const a of assets.filter(x => body.ids.includes(x.id))) patch(a, body); return route.fulfill({ status: 204 }) }
+  if (p === '/photos/download') return route.fulfill({ status: 200, contentType: 'application/zip', body: Buffer.from('PK\x05\x06' + '\0'.repeat(18), 'binary') })
+  if (p === '/photos/albums' && method === 'POST') {
+    const a = { id: uuid('c', albums.length + 1), albumName: body.name, description: body.description || '', shared: false }
     albums.push(a)
-    for (const x of assets.filter(y => (body.assetIds || []).includes(y.id))) x.albums.push(a.albumName)
+    for (const x of assets.filter(y => (body.ids || []).includes(y.id))) x.albums.push(a.albumName)
     return json(albumDto(a), 201)
   }
-  if (p === '/immich/albums') return json(albums.map(albumDto))
-  if ((m = /^\/immich\/albums\/([\w-]+)\/assets$/.exec(p))) {
+  if (p === '/photos/albums') return json(albums.map(albumDto))
+  if ((m = /^\/photos\/albums\/([\w-]+)\/assets$/.exec(p))) {
     const al = albums.find(x => x.id === m[1])
-    for (const x of assets.filter(y => body.ids.includes(y.id))) x.albums = method === 'PUT' ? [...new Set([...x.albums, al.albumName])] : x.albums.filter(n => n !== al.albumName)
-    return json(body.ids.map(id => ({ id, success: true })))
+    for (const x of assets.filter(y => body.ids.includes(y.id))) x.albums = method === 'POST' ? [...new Set([...x.albums, al.albumName])] : x.albums.filter(n => n !== al.albumName)
+    return json({ done: body.ids })
   }
-  if ((m = /^\/immich\/albums\/([\w-]+)$/.exec(p))) {
+  if ((m = /^\/photos\/albums\/([\w-]+)$/.exec(p))) {
     const al = albums.find(x => x.id === m[1])
     if (!al) return none()
     if (method === 'DELETE') { albums = albums.filter(x => x !== al); return route.fulfill({ status: 204 }) }
-    if (method === 'PATCH') { for (const x of assets) x.albums = x.albums.map(n => (n === al.albumName ? body.albumName : n)); al.albumName = body.albumName }
+    if (method === 'PATCH') { for (const x of assets) x.albums = x.albums.map(n => (n === al.albumName ? body.name : n)); al.albumName = body.name }
     return json(albumDto(al))
   }
-  if (p === '/immich/people') return json({ people: people.map(({ slug, ...x }) => x), hasNextPage: false, total: people.length, hidden: 0 })
-  if ((m = /^\/immich\/people\/([\w-]+)$/.exec(p))) {
+  const personDto = ({ slug, birthDate, isHidden, ...x }) => ({ ...x, birth_date: birthDate || undefined, hidden: isHidden })
+  if (p === '/photos/people') return json({ items: people.map(personDto), more: false, total: people.length })
+  if ((m = /^\/photos\/people\/([\w-]+)$/.exec(p))) {
     const x = people.find(y => y.id === m[1])
     if (!x) return none()
-    if (method === 'PUT') { x.name = body.name; for (const a of assets) for (const q of a.people) if (q.id === x.id) q.name = body.name }
-    const { slug, ...rest } = x
-    return json(rest)
+    if (method === 'PATCH') { x.name = body.name; for (const a of assets) for (const q of a.people) if (q.id === x.id) q.name = body.name }
+    return json(personDto(x))
   }
-  if (p === '/immich/memories') return json(memoryAssets.length ? [{ id: uuid('f', 1), type: 'on_this_day', memoryAt: today.toISOString(), data: { year: Number(memoryAssets[0].localDateTime.slice(0, 4)) }, assets: memoryAssets.map(dto) }] : [])
-  if (p === '/immich/map/markers') return json(assets.filter(a => !a.isTrashed).map(a => ({ id: a.id, lat: a.exifInfo.latitude, lon: a.exifInfo.longitude, city: a.exifInfo.city, state: null, country: a.exifInfo.country })))
-  if (p === '/immich/shared-links') {
-    if (method === 'POST') { const s = { id: uuid('d', shares.length + 1), key: 'fixture' + shares.length, slug: null, ...body }; shares.push(s); return json(s, 201) }
-    return json(shares.map(s => (s.type === 'ALBUM' ? { ...s, album: albumDto(albums.find(a => a.albumName === 'Norway 2026') || albums[0]) } : { ...s, assets: assets.filter(a => (s.assetIds || []).includes(a.id)).map(dto) })))
+  if (p === '/photos/memories') return json(memoryAssets.length ? [{ id: uuid('f', 1), kind: 'on_this_day', at: today.toISOString(), year: Number(memoryAssets[0].localDateTime.slice(0, 4)), assets: memoryAssets.map(pa) }] : [])
+  if (p === '/photos/map') return json(assets.filter(a => !a.isTrashed).map(a => ({ id: a.id, lat: a.exifInfo.latitude, lon: a.exifInfo.longitude, city: a.exifInfo.city, state: null, country: a.exifInfo.country })))
+  if (p === '/photos/shared-links') {
+    if (method === 'POST') {
+      const s = { id: uuid('d', shares.length + 1), key: 'fixture' + shares.length, slug: null, type: body.album_id ? 'ALBUM' : 'INDIVIDUAL', albumId: body.album_id, assetIds: body.ids, description: body.label || null, password: body.password || null, expiresAt: body.expires_at || null, allowDownload: body.allow_download, showMetadata: body.show_metadata }
+      shares.push(s)
+      return json(linkDto(s), 201)
+    }
+    return json(shares.map(linkDto))
   }
-  if ((m = /^\/immich\/shared-links\/([\w-]+)$/.exec(p))) { shares = shares.filter(s => s.id !== m[1]); return route.fulfill({ status: 204 }) }
+  if ((m = /^\/photos\/shared-links\/([\w-]+)$/.exec(p))) { shares = shares.filter(s => s.id !== m[1]); return route.fulfill({ status: 204 }) }
 
   // clouds (docs/clouds.md)
   if ((m = /^\/clouds\/items\/(\d+)\/(thumb|preview|original)$/.exec(p))) { const i = cloudItems.find(x => x.id === +m[1]); return i ? image('photos/' + i.file) : none() }
@@ -379,10 +395,10 @@ try {
   const blockedDate = new Promise(resolve => { releaseDate = resolve })
   const dateRequest = new Promise(resolve => { dateStarted = resolve })
   const holdDate = async route => {
-    if (route.request().postDataJSON()?.filter?.takenAt) { dateStarted(); await blockedDate }
+    if (route.request().postDataJSON()?.before) { dateStarted(); await blockedDate }
     await route.fallback()
   }
-  await page.route('**/immich/search/metadata', holdDate)
+  await page.route('**/api/v1/photos/search', holdDate)
   await page.locator('.content').evaluate(el => { el.scrollTop = 260 })
   await page.waitForTimeout(100)
   const beforeDate = await page.evaluate(() => {
@@ -402,7 +418,7 @@ try {
 
   await page.waitForURL(u => u.searchParams.get('date') === oldYear)
   await page.waitForFunction(year => [...document.querySelectorAll('[data-photo-month]')].length > 0 && [...document.querySelectorAll('[data-photo-month]')].every(el => el.dataset.photoMonth.slice(0, 4) <= year), oldYear)
-  await page.unroute('**/immich/search/metadata', holdDate)
+  await page.unroute('**/api/v1/photos/search', holdDate)
   assert.equal(await page.locator('.content').evaluate(el => el.scrollTop), 0)
   await page.locator(`#timeline-${oldYear} .timeline-month`).first().click()
   await page.waitForURL(u => /^\d{4}-\d{2}$/.test(u.searchParams.get('date') || ''))
@@ -444,7 +460,7 @@ try {
   // viewer: details, description, favorite, next, close
   const first = assets.find(a => a.type === 'IMAGE' && !a.isFavorite)
   await openTile(first)
-  await askPhoto('/immich/assets/' + first.id + '/thumbnail')
+  await askPhoto('/photos/assets/' + first.id + '/thumbnail')
   if (!(await page.locator('.viewer-info').isVisible())) await btn('Show photo information').click()
   await page.getByLabel('Description', { exact: true }).fill('A wonderful walk')
   await btn('Save description').click()
@@ -557,10 +573,10 @@ try {
   await page.locator('.tile-check').nth(1).click()
   await page.locator('.tile-check').nth(2).click()
   await btn('Add to album').click()
-  const added = page.waitForRequest(r => /\/albums\/[\w-]+\/assets$/.test(new URL(r.url()).pathname) && r.method() === 'PUT')
+  const added = page.waitForRequest(r => /\/albums\/[\w-]+\/assets$/.test(new URL(r.url()).pathname) && r.method() === 'POST')
   await btn('Lisbon').click()
   await added
-  assert.ok(calls.some(c => /\/albums\/[\w-]+\/assets$/.test(c.p) && c.method === 'PUT' && c.body.ids.length === 2))
+  assert.ok(calls.some(c => /\/albums\/[\w-]+\/assets$/.test(c.p) && c.method === 'POST' && c.body.ids.length === 2))
 
   // select → share with a password
   await btn('Select').click()
@@ -580,13 +596,13 @@ try {
   await page.keyboard.press('/')
   await page.getByLabel('Search photos').fill('beach')
   // wait for the request itself: the previous grid's tiles are still on screen right after navigating
-  const searched = page.waitForRequest(r => r.url().includes('/immich/search/smart') && r.postDataJSON()?.query === 'beach')
+  const searched = page.waitForRequest(r => r.url().includes('/photos/search') && r.postDataJSON()?.text === 'beach' && r.postDataJSON()?.match === 'smart')
   await page.keyboard.press('Enter')
   await page.waitForURL(/\/search\?q=beach/)
   await searched
   await page.locator('.tile').first().waitFor()
-  assert.ok(calls.some(c => c.p === '/immich/search/smart' && c.body.query === 'beach'))
-  assert.ok(calls.filter(c => c.p === '/immich/search/smart').every(c => !('page' in c.body)), 'smart search uses structured filters without deprecated pagination')
+  assert.ok(calls.some(c => c.p === '/photos/search' && c.body.text === 'beach' && c.body.match === 'smart'))
+  assert.ok(!calls.some(c => c.p.startsWith('/immich/')), 'the UI uses only Pocket\'s contract, never the old Immich routes')
 
   // albums, people, memories, places, sharing
   await page.goto(base + '/albums')
@@ -951,11 +967,11 @@ try {
   await page.goto(base + '/')
   await page.locator('.tile').first().waitFor()
   const denyLibraryRequest = route => route.fulfill({ status: 409, json: { code: 'connection_unavailable', error: 'Immich access disabled in Pocket Core' } })
-  await page.route('**/api/v1/immich/search/metadata', denyLibraryRequest)
+  await page.route('**/api/v1/photos/search', denyLibraryRequest)
   await page.locator('.timeline-year-jump').last().click()
   await page.locator('.connect-card').waitFor()
   assert.equal(await page.locator('.tile').count(), 0, 'an access refusal immediately removes the library')
-  await page.unroute('**/api/v1/immich/search/metadata', denyLibraryRequest)
+  await page.unroute('**/api/v1/photos/search', denyLibraryRequest)
   await page.evaluate(() => window.dispatchEvent(new Event('focus')))
   await page.locator('.tile').first().waitFor()
   await page.clock.install()
