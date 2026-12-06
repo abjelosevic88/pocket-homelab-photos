@@ -17,7 +17,7 @@ func TestLibraryDriverDefaults(t *testing.T) {
 		{"existing bundled auto", "", "auto", "http://immich-server:2283", "immich-bundled", "auto", ""},
 		{"bundled asked for", "immich-bundled", "", "http://immich-server:2283", "immich-bundled", "auto", ""},
 		{"external wins over a leftover IMMICH_BUNDLED", "Immich-External", "true", "http://immich:2283", "immich-external", "", ""},
-		{"native isn't here yet", "native", "", "", "", "", "isn't available"},
+		{"the Pocket library", "native", "true", "http://immich:2283", "native", "", ""},
 		{"unknown driver", "photoprism", "", "", "", "", "must be one of"},
 		{"bundled needs an address", "immich-bundled", "", "", "", "", "needs IMMICH_URL"},
 	}

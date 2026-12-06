@@ -78,6 +78,7 @@ var imageExt = map[string]string{
 	".heic": "image/heic", ".heif": "image/heif", ".avif": "image/avif", ".tif": "image/tiff", ".tiff": "image/tiff",
 	".dng": "image/x-adobe-dng", ".cr2": "image/x-canon-cr2", ".cr3": "image/x-canon-cr3", ".nef": "image/x-nikon-nef",
 	".arw": "image/x-sony-arw", ".raf": "image/x-fuji-raf", ".orf": "image/x-olympus-orf", ".rw2": "image/x-panasonic-rw2",
+	".pef": "image/x-pentax-pef", ".nrw": "image/x-nikon-nrw", ".srw": "image/x-samsung-srw", ".jxl": "image/jxl",
 }
 var videoExt = map[string]string{
 	".mp4": "video/mp4", ".m4v": "video/x-m4v", ".mov": "video/quicktime", ".3gp": "video/3gpp", ".mkv": "video/x-matroska",

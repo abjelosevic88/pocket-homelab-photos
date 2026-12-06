@@ -99,10 +99,16 @@ type MediaOptions struct {
 }
 
 // Media is a file being read: status (200, 206, 304…), its headers and its bytes. The caller closes Body.
+//
+// A driver that reads local files sets Content instead (with ModTime): the route
+// then answers byte ranges, If-Range and HEAD itself (http.ServeContent), and
+// Status is ignored. Body is still what is closed (the same file).
 type Media struct {
-	Status int
-	Header http.Header
-	Body   io.ReadCloser
+	Status  int
+	Header  http.Header
+	Body    io.ReadCloser
+	Content io.ReadSeeker
+	ModTime time.Time
 }
 
 // Upload is a new original for the library.
@@ -111,6 +117,10 @@ type Upload struct {
 	Body     io.Reader
 	Taken    time.Time // the date of a file without one of its own
 	Modified time.Time
+	// ID is the Pocket ID the photo was already published under (a move between
+	// libraries). The library keeps it: when the bytes are new the photo gets it;
+	// when they are a duplicate it becomes another ID of the photo already there.
+	ID string
 }
 
 // PeopleQuery pages through the people in a library.

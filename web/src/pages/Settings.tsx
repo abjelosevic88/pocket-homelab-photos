@@ -10,7 +10,7 @@ type TabId = 'appearance' | 'library' | 'sources' | 'account' | 'about'
 
 const TABS: { id: TabId; label: string; icon: string; sub: string }[] = [
   { id: 'appearance', label: 'Appearance', icon: 'palette', sub: 'Light or dark, thumbnail size and how photos are grouped.' },
-  { id: 'library', label: 'Your photo library', icon: 'images', sub: 'The Immich account your photos, albums and faces live in.' },
+  { id: 'library', label: 'Your photo library', icon: 'images', sub: 'Where your photos, albums and faces live, and backing up your phone.' },
   { id: 'sources', label: 'Sources', icon: 'layers', sub: 'Your clouds, Pocket Files and Pocket Documents — read only, with your own access.' },
   { id: 'account', label: 'Account', icon: 'user', sub: 'Who you are signed in as.' },
   { id: 'about', label: 'About', icon: 'info', sub: 'Version, the Pocket Core link and where everything is kept.' },

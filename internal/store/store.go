@@ -27,10 +27,13 @@ var ErrNotFound = errors.New("not found")
 // ErrConflict is returned when a unique constraint is violated.
 var ErrConflict = errors.New("already exists")
 
-// Store is the database handle.
+// Store is the database handle: one writer connection (DB) and a pool of
+// read-only connections (Read), so a long import or a backup snapshot doesn't
+// stall browsing. WAL lets the readers see the last commit while one writes.
 type Store struct {
-	DB  *sql.DB
-	log *slog.Logger
+	DB   *sql.DB
+	Read *sql.DB
+	log  *slog.Logger
 }
 
 // Open opens (and creates if needed) the SQLite database and runs migrations.
@@ -53,11 +56,29 @@ func Open(path string, log *slog.Logger) (*Store, error) {
 	if err := s.migrate(); err != nil {
 		return nil, err
 	}
+	rdb, err := sql.Open("sqlite", dsn+"&_pragma=query_only(1)")
+	if err != nil {
+		return nil, err
+	}
+	rdb.SetMaxOpenConns(ReadConns)
+	rdb.SetMaxIdleConns(ReadConns)
+	if err := rdb.Ping(); err != nil {
+		return nil, fmt.Errorf("open database for reading: %w", err)
+	}
+	s.Read = rdb
 	return s, nil
 }
 
+// ReadConns is how many read-only connections the pool keeps.
+var ReadConns = 4
+
 // Close closes the database.
-func (s *Store) Close() error { return s.DB.Close() }
+func (s *Store) Close() error {
+	if s.Read != nil {
+		_ = s.Read.Close()
+	}
+	return s.DB.Close()
+}
 
 func (s *Store) migrate() error {
 	if _, err := s.DB.Exec(`CREATE TABLE IF NOT EXISTS schema_migrations (name TEXT PRIMARY KEY, applied_at TEXT NOT NULL)`); err != nil {

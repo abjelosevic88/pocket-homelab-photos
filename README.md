@@ -90,6 +90,12 @@ yourself may be any version; outside the tested range Pocket Photos shows a smal
 versions are tested, and how to roll an Immich update back: [docs/immich-versions.md](docs/immich-versions.md),
 [docs/immich-rollback.md](docs/immich-rollback.md).
 
+**Or no Immich at all (beta).** `LIBRARY_DRIVER=native` keeps the library in Pocket Photos itself: originals as files,
+the catalog in SQLite, thumbnails and video made by libvips and ffmpeg, Live Photos and motion photos paired
+([docs/native-library.md](docs/native-library.md)). Phones back up to either kind of library through a WebDAV inbox
+that PhotoSync and similar apps understand ([docs/phone-backup.md](docs/phone-backup.md)), and backups are taken at one
+point in time ([docs/backups.md](docs/backups.md)).
+
 ## What it does
 
 **The library**

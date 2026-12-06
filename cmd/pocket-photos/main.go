@@ -34,15 +34,34 @@ func main() {
 		case "backup":
 			runBackup(os.Args[2:])
 			return
+		case "backup-begin":
+			runBackupBegin(os.Args[2:])
+			return
+		case "backup-end":
+			runBackupEnd(os.Args[2:])
+			return
+		case "restore":
+			runRestore(os.Args[2:])
+			return
+		case "restore-verify":
+			runRestoreVerify(os.Args[2:])
+			return
 		case "reset-password":
 			runResetPassword(os.Args[2:])
 			return
 		case "help", "--help", "-h":
-			fmt.Println(`pocket-photos — private photo library with Immich
+			fmt.Println(`pocket-photos — private photo library (the Pocket library or Immich)
 
 Usage:
   pocket-photos                     start the server (default)
   pocket-photos backup [-o FILE]    write a consistent SQLite backup
+  pocket-photos backup-begin [-o FILE] [-hold 12h] [-originals]
+                                       a point-in-time backup (tar: manifest, catalog, secret.key[, originals]);
+                                       on the Pocket library deletions wait until backup-end
+  pocket-photos backup-end          release the backup hold
+  pocket-photos restore -from BACKUP [-originals DIR] [-force]
+                                       put a backup back on an empty install and check every original
+  pocket-photos restore-verify      check the library's originals against the catalog (SHA-1)
   pocket-photos reset-password [-email USER] [-password NEW]
                                        set a user's password (default: first user, random password printed)
   pocket-photos version             print version

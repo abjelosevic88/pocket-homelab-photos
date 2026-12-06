@@ -3,7 +3,7 @@ IMAGE   ?= ghcr.io/abjelosevic88/pocket-homelab-photos
 LDFLAGS  = -s -w -X main.version=$(VERSION)
 IMMICH_URL ?= http://localhost:2283
 
-.PHONY: all web build run dev test e2e lint docker docker-multiarch backup clean help
+.PHONY: all web build run dev test test-native e2e lint docker docker-multiarch backup clean help
 
 all: web build
 
@@ -23,6 +23,10 @@ dev:                       ## backend on :8080 + vite dev server on :5173 with h
 test:                      ## run Go tests and type-check the UI
 	go vet ./... && go test ./...
 	cd web && npx tsc --noEmit
+
+test-native:               ## the Pocket library's tests with libvips, exiftool and ffmpeg (as in the image)
+	docker run --rm -v $(CURDIR):/src -v $(HOME)/go/pkg/mod:/go/pkg/mod -w /src golang:1.26-alpine sh -c \
+	  'apk add -q --no-cache vips-tools vips-heif exiftool libraw-tools ffmpeg x265 >/dev/null && mkdir -p web/dist && go test -count=1 ./internal/library/native/ ./internal/server/ -run "Native|Picture|Live|Inbox|Watch|Backup|Upload|Cut|Same|Trash" -v 2>&1 | grep -E "^(---|ok|FAIL|PASS|\s+\w+_test.go)"'
 
 e2e:                       ## browser suite + README screenshots against the fixture library (see docs/screenshots)
 	@(cd web && npm run preview -- --host 127.0.0.1 --port 18194 > /dev/null 2>&1 &) && sleep 2 && node scripts/e2e.mjs

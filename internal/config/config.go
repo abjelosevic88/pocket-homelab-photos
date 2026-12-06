@@ -55,10 +55,25 @@ type Config struct {
 	// "true", "auto" (only a fresh Immich, or one this app set up before) or "" (never).
 	ImmichBundled string
 	// LibraryDriver is where the library lives (LIBRARY_DRIVER): "immich-bundled",
-	// "immich-external" or "native" (the Pocket library; not built yet). Unset, an
+	// "immich-external" or "native" (the Pocket library, beta). Unset, an
 	// install keeps the Immich mode it had: bundled when IMMICH_BUNDLED is set, else
 	// an Immich reached with each person's own key (IMMICH_URL or Pocket Core).
 	LibraryDriver string
+
+	// The Pocket library (LIBRARY_DRIVER=native, docs/native-library.md).
+	LibraryDir       string        // LIBRARY_DIR: originals, pictures, playable videos (default DATA_DIR/library)
+	NativeMetaJobs   int           // NATIVE_METADATA_WORKERS (0: from the memory limit)
+	NativeThumbJobs  int           // NATIVE_THUMBNAIL_WORKERS
+	NativeVideoJobs  int           // NATIVE_VIDEO_WORKERS
+	NativeVideoAccel string        // NATIVE_VIDEO_ACCEL: "", qsv or vaapi (needs /dev/dri)
+	NativeVideoMax   int           // NATIVE_VIDEO_HEIGHT: playable copies at most this tall (720)
+	TrashFor         time.Duration // TRASH_DAYS: how long Recently deleted keeps photos (30)
+
+	// Phone backup, whichever library is behind (docs/phone-backup.md).
+	InboxEnabled bool   // INBOX_ENABLED: the WebDAV inbox at /dav (default on)
+	WatchDir     string // WATCH_DIR: a folder whose sub-folders (one per person's email) are taken in
+	WatchAfter   string // WATCH_AFTER: keep | move (to .imported/) | delete, what happens to a file once it is in
+	WatchEvery   time.Duration
 
 	// Clouds people can index (docs/clouds.md). The OAuth clouds need the box owner's own client
 	// registration; the redirect URI is BASE_URL/api/v1/clouds/oauth/<kind>/callback.
@@ -156,6 +171,19 @@ func Load() (*Config, error) {
 		ImmichBundled:   bundledMode(env("IMMICH_BUNDLED", "")),
 		LibraryDriver:   strings.ToLower(strings.TrimSpace(env("LIBRARY_DRIVER", ""))),
 
+		LibraryDir:       env("LIBRARY_DIR", dataDir+"/library"),
+		NativeMetaJobs:   envInt("NATIVE_METADATA_WORKERS", 0),
+		NativeThumbJobs:  envInt("NATIVE_THUMBNAIL_WORKERS", 0),
+		NativeVideoJobs:  envInt("NATIVE_VIDEO_WORKERS", 0),
+		NativeVideoAccel: strings.ToLower(env("NATIVE_VIDEO_ACCEL", "")),
+		NativeVideoMax:   envInt("NATIVE_VIDEO_HEIGHT", 720),
+		TrashFor:         time.Duration(envInt("TRASH_DAYS", 30)) * 24 * time.Hour,
+
+		InboxEnabled: envBool("INBOX_ENABLED", true),
+		WatchDir:     env("WATCH_DIR", ""),
+		WatchAfter:   strings.ToLower(env("WATCH_AFTER", "move")),
+		WatchEvery:   envDuration("WATCH_INTERVAL", time.Minute),
+
 		GoogleClientID:        env("GOOGLE_CLIENT_ID", ""),
 		GoogleClientSecret:    env("GOOGLE_CLIENT_SECRET", ""),
 		MicrosoftClientID:     env("MICROSOFT_CLIENT_ID", ""),
@@ -186,12 +214,25 @@ func Load() (*Config, error) {
 	case "immich-external":
 		c.ImmichBundled = ""
 	case "native":
-		return nil, fmt.Errorf("LIBRARY_DRIVER=native (the Pocket library) isn't available in this version yet; use immich-bundled or immich-external")
+		c.ImmichBundled = ""
 	default:
 		return nil, fmt.Errorf("LIBRARY_DRIVER must be one of immich-bundled, immich-external, native (got %q)", c.LibraryDriver)
 	}
 	if c.ImmichBundled != "" && c.ImmichURL == "" {
 		return nil, fmt.Errorf("IMMICH_BUNDLED needs IMMICH_URL (the bundled Immich's address, e.g. http://immich-server:2283)")
+	}
+	switch c.NativeVideoAccel {
+	case "", "qsv", "vaapi":
+	default:
+		return nil, fmt.Errorf("NATIVE_VIDEO_ACCEL must be qsv, vaapi or empty (got %q)", c.NativeVideoAccel)
+	}
+	switch c.WatchAfter {
+	case "keep", "move", "delete":
+	default:
+		return nil, fmt.Errorf("WATCH_AFTER must be keep, move or delete (got %q)", c.WatchAfter)
+	}
+	if c.TrashFor < 24*time.Hour {
+		c.TrashFor = 24 * time.Hour
 	}
 	if c.Port <= 0 || c.Port > 65535 {
 		return nil, fmt.Errorf("PORT out of range: %d", c.Port)

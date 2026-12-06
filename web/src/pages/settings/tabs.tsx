@@ -2,13 +2,13 @@ import React, { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, clouds as cloudApi, V1 } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
-import type { CloudAccount, User } from '../../lib/types'
+import type { CloudAccount, Inbox, LibraryStatus, User } from '../../lib/types'
 import { cloudCounts, cloudKind, cloudStatus } from '../../lib/clouds'
 import { AddCloud } from '../../components/AddCloud'
 import { SOURCES } from '../../lib/nav'
 import { bytes, plural } from '../../lib/photos'
 import { Icon } from '../../components/icons'
-import { Avatar, Confirm, Field, Modal, NeedsCore, Segmented, SettingRow, Spinner, errMsg, useToast } from '../../components/ui'
+import { Avatar, Confirm, CopyField, Field, Modal, NeedsCore, Segmented, SettingRow, Spinner, errMsg, useToast } from '../../components/ui'
 
 export function Section({ title, sub, actions, children }: { title: React.ReactNode; sub?: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -73,6 +73,7 @@ export function LibraryTab() {
   }
   const c = connection
   const quota = c?.user?.quota_bytes || 0
+  if (c?.driver === 'native') return <div className="stack loose"><PocketLibrary /><PhoneBackup /></div>
   return (
     <div className="stack loose">
       <Section title="Immich" sub="Originals, albums, faces, search and sharing all live in your Immich account. Photos never keeps copies."
@@ -125,8 +126,72 @@ export function LibraryTab() {
       ) : !c?.connected && c && (
         <div className="stack tight"><div className="callout info"><Icon name="info" size={15} /><span>{c.core ? 'Use the Immich connection in Pocket Core, or set ' : 'Set '}<code>IMMICH_URL</code> on the Photos server to sign in directly.</span></div>{!c.core && <NeedsCore />}</div>
       )}
-      <p className="muted small">For automatic camera backup from your phone, use the Immich app with the same account — the photos show up here.</p>
+      <PhoneBackup immich />
     </div>
+  )
+}
+
+/** The Pocket library: what is in it and the work still to do (LIBRARY_DRIVER=native). */
+function PocketLibrary() {
+  const [st, setSt] = useState<LibraryStatus | null>(null)
+  useEffect(() => {
+    let live = true
+    const load = () => api.get<LibraryStatus>(`${V1}/library/status`).then(v => { if (live) setSt(v) }).catch(() => {})
+    load()
+    const t = window.setInterval(load, 10000)
+    return () => { live = false; window.clearInterval(t) }
+  }, [])
+  const n = st?.counts
+  const missing = st?.tools ? Object.entries(st.tools).filter(([, ok]) => !ok).map(([k]) => k) : []
+  return (
+    <Section title="Pocket library" sub="Your originals are kept on this server, in Pocket Photos' own library. Pictures and playable videos are made from them in the background."
+      actions={<span className="row small"><StatusDot status={n ? (n.failed_jobs ? 'warn' : 'ok') : 'off'} />{n ? (n.waiting || n.jobs ? 'Working' : 'Up to date') : 'Checking…'}</span>}>
+      {!n ? <Spinner /> : <div className="stack">
+        <div className="set-stats three">
+          <div className="set-stat"><Icon name="image" size={16} /><span className="set-stat-n tnum">{n.images.toLocaleString()}</span><span className="set-stat-l">Photos</span></div>
+          <div className="set-stat"><Icon name="video" size={16} /><span className="set-stat-n tnum">{n.videos.toLocaleString()}</span><span className="set-stat-l">Videos</span></div>
+          <div className="set-stat"><Icon name="server" size={16} /><span className="set-stat-n tnum">{bytes(n.bytes)}</span><span className="set-stat-l">Originals</span></div>
+        </div>
+        {n.jobs > 0 && <p className="muted small">{plural(n.jobs - n.failed_jobs, 'job')} waiting: reading dates and places, making pictures and playable videos.</p>}
+        {n.failed_jobs > 0 && <div className="callout warn"><Icon name="info" size={15} /><span>{plural(n.failed_jobs, 'photo')} couldn't be read in full. They are in your library; their pictures may be missing.</span></div>}
+        {missing.length > 0 && <div className="callout warn"><Icon name="info" size={15} /><span>Not installed on the server: {missing.join(', ')}. HEIC, RAW and video pictures need them (they come with the Pocket Photos image).</span></div>}
+        {st?.free_bytes ? <p className="muted small">{bytes(st.free_bytes)} free on the library's disk{st.dir ? <> (<code>{st.dir}</code>)</> : null}. Workers at once: {st.workers?.metadata} reading, {st.workers?.thumbnail} pictures, {st.workers?.video} video.</p> : null}
+        {st?.holds && st.holds.length > 0 && <p className="muted small">A backup is running: photos deleted for good stay on disk until it is done.</p>}
+      </div>}
+    </Section>
+  )
+}
+
+/** Phone backup: the WebDAV inbox (PhotoSync, FolderSync) and the watched folder, for any library. */
+function PhoneBackup({ immich }: { immich?: boolean }) {
+  const { toast } = useToast()
+  const [inbox, setInbox] = useState<Inbox | null>(null)
+  const [password, setPassword] = useState('')
+  const [busy, setBusy] = useState(false)
+  useEffect(() => { api.get<Inbox>(`${V1}/inbox`).then(setInbox).catch(() => {}) }, [])
+  const make = async () => {
+    setBusy(true)
+    try {
+      const v = await api.post<{ token: string }>(`${V1}/tokens`, { name: 'Phone backup' })
+      setPassword(v.token)
+    } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
+  }
+  if (!inbox) return null
+  return (
+    <Section title="Phone backup" sub={immich
+      ? 'Immich’s own phone app backs up straight to Immich. Any WebDAV backup app can send photos here too, and keeps working if the library moves.'
+      : 'Point a backup app on your phone at this address: PhotoSync (iPhone and Android) or FolderSync (Android), as a WebDAV server.'}>
+      {!inbox.enabled ? <p className="muted small">The phone inbox is switched off on this server (<code>INBOX_ENABLED</code>).</p> : <div className="stack">
+        <Field label="Server address (WebDAV)"><CopyField value={inbox.url} label="WebDAV address" /></Field>
+        <Field label="User name"><CopyField value={inbox.username} label="User name" /></Field>
+        <Field label="Password" help="An app password just for the phone. It is shown once; remove it under Account → API tokens to stop the phone.">
+          {password ? <CopyField value={password} label="App password" secret /> : <div><button type="button" className="btn sm" disabled={busy} onClick={make}><Icon name="key" size={14} />{busy ? 'Making…' : 'Make an app password'}</button></div>}
+        </Field>
+        <p className="muted small">In PhotoSync: Settings → Configure → WebDAV, this address, user name and password, and a folder such as <code>Camera</code>; then Autotransfer. Only whole files are added, and a photo sent twice is kept once.</p>
+        {inbox.received > 0 && <p className="muted small">{plural(inbox.received, 'file')} received{inbox.duplicates ? `, ${inbox.duplicates} already in your library` : ''}{inbox.last_at ? `, the last ${new Date(inbox.last_at).toLocaleString()}` : ''}.</p>}
+        {inbox.watch && <p className="muted small">Watched folder: files put in the <code>{inbox.watch.folder}</code> folder on the server are taken in too ({inbox.watch.after === 'move' ? 'then moved to .imported' : inbox.watch.after === 'delete' ? 'then removed' : 'and left there'}){inbox.watch.imported ? `; ${inbox.watch.imported} so far` : ''}.</p>}
+      </div>}
+    </Section>
   )
 }
 

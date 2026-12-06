@@ -1,12 +1,12 @@
 # The library contract and its drivers
 
-Pocket Photos and every Pocket app that uses photos talk to **Pocket's own contract**, `photos/v1`, under `/api/v1/photos`. Where the library lives is a *driver* behind it. Today there are two drivers, and both are Immich:
+Pocket Photos and every Pocket app that uses photos talk to **Pocket's own contract**, `photos/v1`, under `/api/v1/photos`. Where the library lives is a *driver* behind it. There are three drivers: two are Immich, one is Pocket's own library (beta):
 
 | `LIBRARY_DRIVER` | What it is | Default when unset |
 | --- | --- | --- |
 | `immich-bundled` | The Immich that ships with Pocket Photos; everyone gets their own Immich account and key from the app | when `IMMICH_BUNDLED` is set (an existing bundled install stays bundled) |
 | `immich-external` | An Immich you run; people connect with an API key or their email and password, or Pocket Core hands out the key | otherwise (an existing external install stays external) |
-| `native` | Pocket's own library | refused at start for now ("not available in this version yet") |
+| `native` | Pocket's own library (beta, 0.13.0): originals on disk, catalog in the app's SQLite, see [native-library.md](native-library.md) | never chosen by itself; set it on a new install |
 
 Each person still reaches the library in one of three ways: an API key they saved, an Immich password session, or a key Pocket Core gives (`services: immich`). The bundled driver adds a fourth: an account the app made for them. The Core manifest asks Core for Immich keys only while the driver is an Immich one. A driver change has Core read the manifest again at once.
 
@@ -82,7 +82,7 @@ Before switching a box to `LIBRARY_DRIVER=native`, these apps must be at least:
 
 Older versions of these apps keep working on the Immich drivers.
 
-The phone and desktop apps (Pocket Homelab, Immich's own app) talk to Immich directly at its own address, not through these routes, so they are unaffected by the driver seam. Native will need its own phone backup (feature `phone_backup`).
+The phone and desktop apps (Pocket Homelab, Immich's own app) talk to Immich directly at its own address, not through these routes, so they are unaffected by the driver seam. Native has its own phone backup: the WebDAV inbox ([phone-backup.md](phone-backup.md)).
 
 ## How photos reach the library today (inventory, 2026-12-06)
 

@@ -11,7 +11,16 @@ All configuration comes from environment variables. Credentials never belong in 
 | `IMMICH_URL` | empty | Trusted server address for direct account connections; optional `/api` suffix |
 | `IMMICH_PUBLIC_URL` | empty | Immich browser URL used to open sharing links |
 | `IMMICH_BUNDLED` | off (`auto` in the sample compose file) | `auto`: a fresh Immich at `IMMICH_URL` (the sample's `immich` profile) gets its administrator from the app (`pocket-photos@pocket.invalid`, password sealed in `data/`), and everyone gets their own Immich account plus an API key on first use. An Immich that already has an administrator is left alone and people connect their own accounts. `true`: always the bundled one. |
-| `LIBRARY_DRIVER` | `immich-bundled` when `IMMICH_BUNDLED` is set, else `immich-external` | Where the library lives: `immich-bundled`, `immich-external` (`native`, Pocket's own library, isn't available yet). Existing installs keep their current Immich mode. See [library.md](library.md). |
+| `LIBRARY_DRIVER` | `immich-bundled` when `IMMICH_BUNDLED` is set, else `immich-external` | Where the library lives: `immich-bundled`, `immich-external` or `native` (Pocket's own library, beta: [native-library.md](native-library.md)). Existing installs keep their current Immich mode. See [library.md](library.md). |
+| `LIBRARY_DIR` | `DATA_DIR/library` | Native only: where originals (`originals/<user>/YYYY/MM/`), thumbnails and encoded videos (`derived/`) are kept |
+| `NATIVE_METADATA_WORKERS`, `NATIVE_THUMBNAIL_WORKERS`, `NATIVE_VIDEO_WORKERS` | from the memory limit | Native only: how many of each job run at once. Unset = sized from the container's memory limit (below 1 GB: one each) |
+| `NATIVE_VIDEO_ACCEL` | empty | Native only: `qsv` or `vaapi` for hardware video encoding (needs `/dev/dri`); empty = software (libx264) |
+| `NATIVE_VIDEO_HEIGHT` | `720` | Native only: the height videos that browsers can't play are encoded to |
+| `TRASH_DAYS` | `30` | Native only: how long the trash keeps photos |
+| `INBOX_ENABLED` | `true` | The phone backup inbox (WebDAV at `/dav`, [phone-backup.md](phone-backup.md)); works on every driver |
+| `WATCH_DIR` | empty | A watched folder: files dropped in `WATCH_DIR/<email or username>/` are added to that person's library |
+| `WATCH_AFTER` | `move` | What happens to a watched file once it is in the library: `move` (to `.imported/`), `keep` or `delete` |
+| `WATCH_INTERVAL` | `1m` | How often the watched folder is looked at; a file is taken once it has stopped changing |
 | `COMPOSE_PROFILES` | – | Compose, not the app: `immich` starts the bundled Immich (the sample `.env` and Pocket Core's installer set it) |
 | `DB_PASSWORD`, `PHOTOS_FOLDER`, `IMMICH_DB_DIR`, `IMMICH_MODEL_DIR`, `IMMICH_VERSION` | –, `./photos`, `./immich/postgres`, `./immich/model-cache`, `release` | Compose file only: the bundled Immich's database password, where photos are kept, its database and machine-learning model cache, and its version |
 | `CORE_URL` | empty | Pocket Core internal URL |

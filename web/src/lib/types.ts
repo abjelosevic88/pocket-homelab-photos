@@ -32,7 +32,7 @@ export interface LibraryUser {
 /** GET /connection: whose Immich this person reaches, and how. */
 export interface Connection {
   connected: boolean
-  via?: 'core' | 'direct' | 'bundled'
+  via?: 'core' | 'direct' | 'bundled' | 'native'
   core?: boolean
   /** Pocket Photos came with its own Immich (everyone has an account there). */
   bundled?: boolean
@@ -48,6 +48,29 @@ export interface Connection {
   driver?: string
   /** The Immich version behind this connection and whether this release was tested with it. */
   immich?: ImmichCompat
+}
+
+/** GET /inbox: where a phone backup app sends photos (any library). */
+export interface Inbox {
+  enabled: boolean
+  url: string
+  username: string
+  driver: string
+  received: number
+  duplicates: number
+  last_at?: string
+  watch?: { folder: string; imported: number; last_at?: string; after: string }
+}
+
+/** GET /library/status: the Pocket library (driver "native"). */
+export interface LibraryStatus {
+  driver: string
+  counts?: { assets: number; images: number; videos: number; trashed: number; bytes: number; waiting: number; failed: number; jobs: number; failed_jobs: number }
+  tools?: Record<string, boolean>
+  workers?: { metadata: number; thumbnail: number; video: number }
+  free_bytes?: number
+  dir?: string
+  holds?: { id: string; reason: string; expires: string }[]
 }
 
 export interface ImmichCompat { version: string; tested: boolean; tested_min: string; tested_max: string }

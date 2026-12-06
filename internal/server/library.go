@@ -6,10 +6,12 @@ import (
 	"encoding/hex"
 	"errors"
 	"net/http"
+	"time"
 
 	core "github.com/abjelosevic88/pocket-homelab-core/sdk"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/library/immich"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library/native"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/store"
 )
 
@@ -20,7 +22,7 @@ import (
 // bundled account, or the URL and key Pocket Core gives for them, checked
 // fresh on every request).
 
-var errNoNative = errors.New("the Pocket library isn't available in this version yet")
+var errNoNative = errors.New("the Pocket library isn't open (LIBRARY_DIR)")
 
 // driver is where this install keeps its library (LIBRARY_DRIVER).
 func (s *Server) driver() string {
@@ -47,7 +49,10 @@ func (s *Server) library(ctx context.Context, u *store.User) (library.Library, e
 		return s.openLibrary(ctx, u)
 	}
 	if !library.IsImmich(s.driver()) {
-		return nil, errNoNative
+		if s.native == nil || u == nil {
+			return nil, errNoNative
+		}
+		return s.native.For(native.User{ID: u.ID, Email: u.Email, Name: u.Name}), nil
 	}
 	c, err := s.connection(ctx, u)
 	if err != nil {
@@ -103,4 +108,25 @@ func (s *Server) lib(w http.ResponseWriter, r *http.Request) library.Library {
 		return nil
 	}
 	return l
+}
+
+// openNative opens the Pocket library (LIBRARY_DRIVER=native) and starts its jobs.
+func (s *Server) openNative(ctx context.Context) error {
+	tz, err := time.LoadLocation(s.cfg.Timezone)
+	if err != nil {
+		tz = time.UTC
+	}
+	svc, err := native.Open(native.Options{Dir: s.cfg.LibraryDir, W: s.store.DB, R: s.store.Read, Log: s.log, Timezone: tz, TrashFor: s.cfg.TrashFor,
+		Workers: native.Workers{Metadata: s.cfg.NativeMetaJobs, Thumbnail: s.cfg.NativeThumbJobs, Video: s.cfg.NativeVideoJobs},
+		Video:   native.VideoOptions{Height: s.cfg.NativeVideoMax, Accel: s.cfg.NativeVideoAccel}})
+	if err != nil {
+		return err
+	}
+	s.native = svc
+	svc.Start(ctx)
+	go func() {
+		<-ctx.Done()
+		svc.Close()
+	}()
+	return nil
 }

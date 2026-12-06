@@ -74,7 +74,7 @@ export function Sidebar({ onNew, onNavigate }: { onNew: (k: NewKind) => void; on
       <div className="sb-usage">
         <div className="sb-usage-row">
           <span className={`sb-conn ${connection?.connected ? 'ok' : ''}`} />
-          <span className="grow ellipsis" title={connection?.connected ? (connection.via === 'core' ? 'Immich, through Pocket Core' : 'Immich, connected directly') : undefined}>{!connection ? 'Checking your library…' : connection.connected ? 'Immich' : <Link to="/settings/library" onClick={onNavigate}>Connect your library</Link>}</span>
+          <span className="grow ellipsis" title={connection?.connected ? (connection.via === 'native' ? 'The Pocket library, on this server' : connection.via === 'core' ? 'Immich, through Pocket Core' : 'Immich, connected directly') : undefined}>{!connection ? 'Checking your library…' : connection.connected ? (connection.via === 'native' ? 'Pocket library' : 'Immich') : <Link to="/settings/library" onClick={onNavigate}>Connect your library</Link>}</span>
           {quota > 0 && <span className="faint">{bytes(usage)} of {bytes(quota)}</span>}
         </div>
         {quota > 0 && <div className="bar"><span className="fill" style={{ width: Math.max(2, Math.round((usage / quota) * 100)) + '%' }} /></div>}

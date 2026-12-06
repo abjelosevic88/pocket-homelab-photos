@@ -244,7 +244,7 @@ func (s *Server) handleLibDownload(w http.ResponseWriter, r *http.Request) {
 	}
 	defer m.Body.Close()
 	m.Header.Set("Content-Disposition", `attachment; filename="Pocket Photos.zip"`)
-	relayMedia(w, m)
+	relayMedia(w, r, m)
 }
 
 func (s *Server) handleLibStack(w http.ResponseWriter, r *http.Request) {
@@ -457,11 +457,11 @@ func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request, l library.Li
 		return
 	}
 	defer m.Body.Close()
-	relayMedia(w, m)
+	relayMedia(w, r, m)
 }
 
 // relayMedia sends a file from the library: never as a page that could run anything.
-func relayMedia(w http.ResponseWriter, m *library.Media) {
+func relayMedia(w http.ResponseWriter, r *http.Request, m *library.Media) {
 	h := w.Header()
 	for k, v := range m.Header {
 		h[k] = v
@@ -469,6 +469,10 @@ func relayMedia(w http.ResponseWriter, m *library.Media) {
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	h.Set("X-Content-Type-Options", "nosniff")
 	h.Set("Cache-Control", "private, no-store")
+	if m.Content != nil { // a local file: ranges, If-Range and HEAD answered here
+		http.ServeContent(w, r, "", m.ModTime, m.Content)
+		return
+	}
 	w.WriteHeader(m.Status)
 	_, _ = io.Copy(w, m.Body)
 }
@@ -653,8 +657,10 @@ func (s *Server) albumChange(w http.ResponseWriter, r *http.Request, add bool) {
 	writeJSON(w, 200, v)
 }
 
-func (s *Server) handleLibAlbumAdd(w http.ResponseWriter, r *http.Request)    { s.albumChange(w, r, true) }
-func (s *Server) handleLibAlbumRemove(w http.ResponseWriter, r *http.Request) { s.albumChange(w, r, false) }
+func (s *Server) handleLibAlbumAdd(w http.ResponseWriter, r *http.Request) { s.albumChange(w, r, true) }
+func (s *Server) handleLibAlbumRemove(w http.ResponseWriter, r *http.Request) {
+	s.albumChange(w, r, false)
+}
 
 func (s *Server) handleLibPeople(w http.ResponseWriter, r *http.Request) {
 	q := r.URL.Query()
@@ -729,7 +735,7 @@ func (s *Server) handleLibPersonThumb(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	defer m.Body.Close()
-	relayMedia(w, m)
+	relayMedia(w, r, m)
 }
 
 func (s *Server) handleLibLinks(w http.ResponseWriter, r *http.Request) {

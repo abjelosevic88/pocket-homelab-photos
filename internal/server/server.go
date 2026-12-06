@@ -8,6 +8,7 @@ import (
 	core "github.com/abjelosevic88/pocket-homelab-core/sdk"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/config"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library/native"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/store"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -47,12 +48,13 @@ type Server struct {
 	adoptMu         sync.Mutex
 	adoptTried      map[int64]time.Time
 
-	bundled bundledState // the Immich that comes with Pocket Photos
-	ids     *store.IDs   // Pocket's public IDs ↔ each library store's (internal/library)
+	bundled bundledState    // the Immich that comes with Pocket Photos
+	ids     *store.IDs      // Pocket's public IDs ↔ each library store's (internal/library)
+	native  *native.Service // the Pocket library, when LIBRARY_DRIVER=native
 	// openLibrary replaces how a person's library is opened (tests: another driver).
 	openLibrary func(context.Context, *store.User) (library.Library, error)
 	reregister  chan struct{} // tells Pocket Core the manifest again now (the driver changed)
-	widgets widgetCache  // "On this day" per person, kept a few minutes (capabilities.go)
+	widgets     widgetCache   // "On this day" per person, kept a few minutes (capabilities.go)
 }
 
 func New(cfg *config.Config, st *store.Store, log *slog.Logger, web fs.FS) *Server {
@@ -95,6 +97,14 @@ func (s *Server) Bootstrap(ctx context.Context) error {
 		go s.bundledLoop(ctx)
 		go s.scanCatchUpLoop(ctx) // photos whose face / smart-search / text scans failed (bundled_scans.go)
 	}
+	if s.driver() == library.DriverNative {
+		if err := s.openNative(ctx); err != nil {
+			return fmt.Errorf("the Pocket library: %w", err)
+		}
+	}
+	if s.cfg.WatchDir != "" {
+		go s.watchLoop(ctx)
+	}
 	go s.cloudLoop(ctx)
 	_ = s.store.PurgeSessions(ctx)
 	go func() {
@@ -120,6 +130,7 @@ func (s *Server) manifest() core.Manifest {
 	}
 	return m
 }
+
 // services are the third-party services Pocket Core asks each person for:
 // Immich only while the library is in Immich (LIBRARY_DRIVER), so Core starts
 // or stops asking for Immich keys when the driver changes.
@@ -179,6 +190,7 @@ func (s *Server) Router() http.Handler {
 		})
 	}
 	r.Get("/pocket-ask.js", s.core.AskWidget("photos"))
+	s.davRoutes(r) // the phone inbox (inbox.go): its own sign-in, never a cookie
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/auth/status", s.handleAuthStatus)
 		r.Post("/client-error", s.handleClientError)
@@ -192,6 +204,8 @@ func (s *Server) Router() http.Handler {
 			r.Put("/auth/me", s.handleUpdateMe)
 			r.Post("/auth/logout", s.handleLogout)
 			r.Get("/connection", s.handleConnection)
+			r.Get("/inbox", s.handleInbox)
+			r.Get("/library/status", s.handleLibraryStatus)
 			r.Put("/connection", s.handleConnect)
 			r.Delete("/connection", s.handleDisconnect)
 			r.Get("/sources/{app}/*", s.handleSource)

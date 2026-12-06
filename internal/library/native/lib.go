@@ -1,0 +1,840 @@
+package native
+
+import (
+	"archive/zip"
+	"context"
+	"database/sql"
+	"encoding/base64"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io"
+	"net/http"
+	"os"
+	"path"
+	"strconv"
+	"strings"
+	"time"
+
+	core "github.com/abjelosevic88/pocket-homelab-core/sdk"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
+)
+
+// Features: what the Pocket library does today. Smart search, faces and text
+// in photos need the ML add-on (the last phase); shared links and the viewer's
+// reversible edits aren't built yet.
+func (l *Lib) Features(ctx context.Context) (library.Features, error) {
+	ml := library.Feature{Status: core.PhotoFeatureNeedsAddon, Reason: "needs the ML add-on"}
+	f := library.Features{Contract: core.PhotosContract, Driver: library.DriverNative, Features: map[string]library.Feature{
+		core.PhotoFeatureSmartSearch: {Status: core.PhotoFeatureNeedsAddon, Reason: "Smart search needs the ML add-on; searching by file name, place and camera works"},
+		core.PhotoFeatureFaces:       ml,
+		core.PhotoFeatureOCR:         ml,
+		core.PhotoFeatureMemories:    {Status: core.PhotoFeatureOK},
+		core.PhotoFeatureMap:         {Status: core.PhotoFeatureOK},
+		core.PhotoFeatureSharedLinks: {Status: core.PhotoFeatureUnsupported, Reason: "The Pocket library has no shared links yet"},
+		core.PhotoFeatureViewerEdits: {Status: core.PhotoFeatureUnsupported, Reason: "The Pocket library has no reversible edits yet; Photo Lab's edits work"},
+		core.PhotoFeatureStacks:      {Status: core.PhotoFeatureOK},
+		core.PhotoFeaturePhoneBackup: {Status: core.PhotoFeatureOK, Reason: "Phone backup through the WebDAV inbox"},
+		core.PhotoFeatureTrash:       {Status: core.PhotoFeatureOK},
+	}}
+	return f, nil
+}
+
+func (l *Lib) Stats(ctx context.Context) (*library.Stats, error) {
+	var st library.Stats
+	err := l.s.qr(ctx, `SELECT COALESCE(SUM(kind='image'),0), COALESCE(SUM(kind='video'),0) FROM native_assets a
+		WHERE a.owner_id=? AND a.trashed_at IS NULL AND a.archived=0 AND a.live_of IS NULL AND a.status<>'new'`, l.u.ID).Scan(&st.Images, &st.Videos)
+	st.Total = st.Images + st.Videos
+	return &st, err
+}
+
+// where builds the filter of a query: the clause and its arguments.
+func (l *Lib) where(q library.Query) (string, []any) {
+	var w []string
+	var args []any
+	if q.AlbumID != "" {
+		w = append(w, `a.id IN (SELECT asset_id FROM native_album_assets WHERE album_id=?) AND EXISTS (SELECT 1 FROM native_albums al
+			WHERE al.id=? AND (al.owner_id=? OR EXISTS (SELECT 1 FROM native_album_members m WHERE m.album_id=al.id AND m.user_id=?)))`)
+		args = append(args, q.AlbumID, q.AlbumID, l.u.ID, l.u.ID)
+	} else {
+		w = append(w, `a.owner_id=?`)
+		args = append(args, l.u.ID)
+	}
+	w = append(w, `a.live_of IS NULL AND a.status<>'new'`)
+	// a stack shows as its primary photo
+	w = append(w, `(a.stack_id IS NULL OR a.id = (SELECT primary_id FROM native_stacks WHERE id=a.stack_id))`)
+	if q.Trashed {
+		w = append(w, `a.trashed_at IS NOT NULL`)
+	} else {
+		w = append(w, `a.trashed_at IS NULL`)
+	}
+	if !q.Trashed {
+		switch {
+		case q.Archived != nil:
+			w = append(w, `a.archived=?`)
+			args = append(args, *q.Archived)
+		case q.AlbumID == "" && q.PersonID == "" && q.City == "" && q.Text == "":
+			w = append(w, `a.archived=0`)
+		}
+	}
+	if q.Kind == "image" || q.Kind == "video" {
+		w = append(w, `a.kind=?`)
+		args = append(args, q.Kind)
+	}
+	if q.Favorite != nil {
+		w = append(w, `a.favorite=?`)
+		args = append(args, *q.Favorite)
+	}
+	if q.PersonID != "" {
+		w = append(w, `EXISTS (SELECT 1 FROM native_faces f WHERE f.asset_id=a.id AND f.person_id=?)`)
+		args = append(args, q.PersonID)
+	}
+	if q.City != "" {
+		w = append(w, `a.city=?`)
+		args = append(args, q.City)
+	}
+	for _, c := range []struct{ v, op string }{{q.From, ">="}, {q.Until, "<="}, {q.Before, "<"}} {
+		if c.v == "" {
+			continue
+		}
+		if t, err := time.Parse(time.RFC3339, c.v); err == nil {
+			w = append(w, `a.sort_at `+c.op+` ?`)
+			args = append(args, clockString(t))
+		} else if t, err := time.Parse("2006-01-02", c.v); err == nil {
+			w = append(w, `a.sort_at `+c.op+` ?`)
+			args = append(args, clockString(t))
+		}
+	}
+	if t := strings.TrimSpace(q.Text); t != "" {
+		like := "%" + likeEscape(strings.ToLower(t)) + "%"
+		switch q.Match {
+		case "filename":
+			w = append(w, `lower(a.name) LIKE ? ESCAPE '\'`)
+			args = append(args, like)
+		case "ocr":
+			w = append(w, `0`) // no text read from photos without the ML add-on
+		default: // metadata, and smart without ML: file name, place, camera, description, album, people
+			w = append(w, `(lower(a.name) LIKE ? ESCAPE '\' OR lower(a.city) LIKE ? ESCAPE '\' OR lower(a.state) LIKE ? ESCAPE '\'
+				OR lower(a.country) LIKE ? ESCAPE '\' OR lower(a.make || ' ' || a.model) LIKE ? ESCAPE '\' OR lower(a.lens) LIKE ? ESCAPE '\'
+				OR lower(a.description) LIKE ? ESCAPE '\'
+				OR EXISTS (SELECT 1 FROM native_album_assets aa JOIN native_albums al ON al.id=aa.album_id WHERE aa.asset_id=a.id AND lower(al.name) LIKE ? ESCAPE '\')
+				OR EXISTS (SELECT 1 FROM native_faces f JOIN native_people p ON p.id=f.person_id WHERE f.asset_id=a.id AND lower(p.name) LIKE ? ESCAPE '\'))`)
+			for i := 0; i < 9; i++ {
+				args = append(args, like)
+			}
+		}
+	}
+	return strings.Join(w, " AND "), args
+}
+
+func (l *Lib) Timeline(ctx context.Context, q library.Query) ([]library.Bucket, error) {
+	where, args := l.where(q)
+	rows, err := l.s.r.QueryContext(ctx, `SELECT substr(a.sort_at,1,7) m, COUNT(1) FROM native_assets a WHERE `+where+` GROUP BY m ORDER BY m DESC`, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []library.Bucket{}
+	for rows.Next() {
+		var m string
+		var n int
+		if err := rows.Scan(&m, &n); err != nil {
+			return nil, err
+		}
+		out = append(out, library.Bucket{Date: m + "-01", Count: n})
+	}
+	return out, rows.Err()
+}
+
+type cursor struct {
+	At string `json:"a"`
+	ID string `json:"i"`
+}
+
+func (l *Lib) Search(ctx context.Context, q library.Query) (*library.Page, error) {
+	where, args := l.where(q)
+	col := "a.sort_at"
+	if q.Sort == "added" {
+		col = "a.added_at"
+	}
+	dir, cmp := "DESC", "<"
+	if q.Order == "asc" {
+		dir, cmp = "ASC", ">"
+	}
+	if q.Cursor != "" {
+		b, err := base64.RawURLEncoding.DecodeString(q.Cursor)
+		var c cursor
+		if err != nil || json.Unmarshal(b, &c) != nil {
+			return nil, library.Errorf(library.ErrInvalid, "invalid cursor")
+		}
+		where += fmt.Sprintf(` AND (%s %s ? OR (%s = ? AND a.id %s ?))`, col, cmp, col, cmp)
+		args = append(args, c.At, c.At, c.ID)
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	limit = min(limit, 1000)
+	rows, err := l.s.r.QueryContext(ctx, `SELECT `+rowCols+` FROM native_assets a WHERE `+where+
+		fmt.Sprintf(` ORDER BY %s %s, a.id %s LIMIT %d`, col, dir, dir, limit+1), args...)
+	if err != nil {
+		return nil, err
+	}
+	var list []*row
+	for rows.Next() {
+		a, err := scanRow(rows)
+		if err != nil {
+			rows.Close()
+			return nil, err
+		}
+		list = append(list, a)
+	}
+	rows.Close()
+	page := &library.Page{Items: []library.Asset{}}
+	if len(list) > limit {
+		last := list[limit-1]
+		at := last.SortAt
+		if q.Sort == "added" {
+			at = last.AddedAt
+		}
+		b, _ := json.Marshal(cursor{At: at, ID: last.ID})
+		page.Next = base64.RawURLEncoding.EncodeToString(b)
+		list = list[:limit]
+	}
+	for _, a := range list {
+		var people []library.PersonRef
+		if q.Details {
+			people = l.s.peopleOn(ctx, a.ID)
+		}
+		page.Items = append(page.Items, a.toAsset(q.Details, people))
+	}
+	return page, nil
+}
+
+func (l *Lib) Map(ctx context.Context) ([]library.Marker, error) {
+	rows, err := l.s.r.QueryContext(ctx, `SELECT a.id, a.lat, a.lon, a.city, a.state, a.country FROM native_assets a
+		WHERE a.owner_id=? AND a.lat IS NOT NULL AND a.trashed_at IS NULL AND a.archived=0 AND a.live_of IS NULL ORDER BY a.sort_at DESC`, l.u.ID)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	out := []library.Marker{}
+	for rows.Next() {
+		var m library.Marker
+		if err := rows.Scan(&m.ID, &m.Lat, &m.Lon, &m.City, &m.State, &m.Country); err != nil {
+			return nil, err
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
+}
+
+// Memories are "on this day": the photos of this day in earlier years.
+func (l *Lib) Memories(ctx context.Context, on string) ([]library.Memory, error) {
+	day, err := time.Parse("2006-01-02", on)
+	if err != nil {
+		day = l.s.now().In(l.s.tz)
+	}
+	rows, err := l.s.r.QueryContext(ctx, `SELECT `+rowCols+` FROM native_assets a WHERE a.owner_id=? AND substr(a.sort_at,6,5)=?
+		AND substr(a.sort_at,1,4) < ? AND a.trashed_at IS NULL AND a.archived=0 AND a.live_of IS NULL AND a.status<>'new'
+		ORDER BY a.sort_at DESC LIMIT 500`, l.u.ID, day.Format("01-02"), day.Format("2006"))
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	byYear := map[int]*library.Memory{}
+	var years []int
+	for rows.Next() {
+		a, err := scanRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		y, _ := strconv.Atoi(a.SortAt[:4])
+		m, ok := byYear[y]
+		if !ok {
+			m = &library.Memory{ID: fmt.Sprintf("native-%s-%d", day.Format("01-02"), y), Kind: "on_this_day", At: day.Format("2006-01-02"), Year: y,
+				Title: fmt.Sprintf("%d years ago", day.Year()-y)}
+			if day.Year()-y == 1 {
+				m.Title = "1 year ago"
+			}
+			byYear[y] = m
+			years = append(years, y)
+		}
+		m.Assets = append(m.Assets, a.toAsset(false, nil))
+	}
+	out := []library.Memory{}
+	for _, y := range years {
+		out = append(out, *byYear[y])
+	}
+	return out, rows.Err()
+}
+
+func (l *Lib) ReverseGeocode(ctx context.Context, lat, lon float64) (*library.Place, error) {
+	return nil, library.Errorf(library.ErrNotSupported, "place names aren't looked up in the Pocket library yet")
+}
+
+func (l *Lib) Asset(ctx context.Context, id string) (*library.Asset, error) {
+	a, err := l.asset(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	out := a.toAsset(true, l.s.peopleOn(ctx, a.ID))
+	return &out, nil
+}
+
+func (l *Lib) UpdateAsset(ctx context.Context, id string, p library.Patch) (*library.Asset, error) {
+	if err := l.UpdateAssets(ctx, []string{id}, p); err != nil {
+		return nil, err
+	}
+	return l.Asset(ctx, id)
+}
+
+func (l *Lib) UpdateAssets(ctx context.Context, ids []string, p library.Patch) error {
+	var set []string
+	var args []any
+	if p.Favorite != nil {
+		set, args = append(set, "favorite=?"), append(args, *p.Favorite)
+	}
+	if p.Archived != nil {
+		set, args = append(set, "archived=?"), append(args, *p.Archived)
+	}
+	if p.Description != nil {
+		d := *p.Description
+		if len(d) > 2000 {
+			return library.Errorf(library.ErrInvalid, "the description is too long")
+		}
+		set, args = append(set, "description=?"), append(args, d)
+	}
+	if p.Rating != nil {
+		if *p.Rating < 0 || *p.Rating > 5 {
+			return library.Errorf(library.ErrInvalid, "a rating is 1 to 5 (0 clears it)")
+		}
+		set, args = append(set, "rating=?"), append(args, *p.Rating)
+	}
+	if len(set) == 0 {
+		return nil
+	}
+	for _, id := range l.s.resolve(ctx, ids) {
+		if _, err := l.own(ctx, id); err != nil {
+			return err
+		}
+		if _, err := l.s.w.ExecContext(ctx, `UPDATE native_assets SET `+strings.Join(set, ", ")+` WHERE id=? AND owner_id=?`, append(args, id, l.u.ID)...); err != nil {
+			return err
+		}
+		if p.Archived != nil {
+			_, _ = l.s.w.ExecContext(ctx, `UPDATE native_assets SET archived=? WHERE live_of=?`, *p.Archived, id)
+		}
+	}
+	return nil
+}
+
+func (l *Lib) Trash(ctx context.Context, ids []string, force bool) error {
+	ids = l.s.resolve(ctx, ids)
+	for _, id := range ids {
+		if _, err := l.own(ctx, id); err != nil {
+			return err
+		}
+	}
+	if force {
+		_, err := l.s.purge(ctx, ids)
+		return err
+	}
+	now := l.s.stamp()
+	for _, id := range ids {
+		if _, err := l.s.w.ExecContext(ctx, `UPDATE native_assets SET trashed_at=? WHERE (id=? OR live_of=?) AND owner_id=? AND trashed_at IS NULL`, now, id, id, l.u.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (l *Lib) Restore(ctx context.Context, ids []string) error {
+	for _, id := range l.s.resolve(ctx, ids) {
+		if _, err := l.own(ctx, id); err != nil {
+			return err
+		}
+		if _, err := l.s.w.ExecContext(ctx, `UPDATE native_assets SET trashed_at=NULL WHERE (id=? OR live_of=?) AND owner_id=?`, id, id, l.u.ID); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// Media opens a file of an asset: the original, a picture, or a video a browser plays.
+func (l *Lib) Media(ctx context.Context, id string, kind library.MediaKind, o library.MediaOptions) (*library.Media, error) {
+	a, err := l.asset(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	var rel, mime, name string
+	switch kind {
+	case library.MediaOriginal:
+		rel, mime, name = a.Path, a.Mime, a.Name
+	case library.MediaVideo:
+		if a.Kind != "video" {
+			return nil, library.Errorf(library.ErrNotFound, "not a video")
+		}
+		rel, mime = a.Path, a.Mime
+		if a.Encoded != "" {
+			rel, mime = a.Encoded, "video/mp4"
+		}
+		if mime == "video/quicktime" {
+			mime = "video/mp4" // browsers play an H.264 QuickTime file when told it is MP4
+		}
+	case library.MediaThumbnail:
+		rel, mime = thumbPath(a.Owner, a.ID, "thumbnail"), "image/webp"
+	case library.MediaPreview:
+		rel, mime = thumbPath(a.Owner, a.ID, "preview"), "image/jpeg"
+	case library.MediaFullsize:
+		if a.Kind == "image" && browserImage(a.Mime) {
+			rel, mime = a.Path, a.Mime
+		} else if a.Kind == "video" {
+			rel, mime = thumbPath(a.Owner, a.ID, "preview"), "image/jpeg"
+		} else {
+			if rel, err = l.s.fullsize(ctx, a); err != nil {
+				return nil, err
+			}
+			mime = "image/jpeg"
+		}
+	default:
+		return nil, library.Errorf(library.ErrInvalid, "unknown size")
+	}
+	f, err := os.Open(l.s.abs(rel))
+	if errors.Is(err, os.ErrNotExist) {
+		if kind == library.MediaThumbnail || kind == library.MediaPreview {
+			l.s.Kick() // its pictures aren't made yet
+			return nil, library.Errorf(library.ErrNotFound, "the picture isn't ready yet")
+		}
+		return nil, library.Errorf(library.ErrNotFound, "the file is missing")
+	}
+	if err != nil {
+		return nil, err
+	}
+	st, err := f.Stat()
+	if err != nil {
+		f.Close()
+		return nil, err
+	}
+	h := http.Header{}
+	h.Set("Content-Type", mime)
+	if name != "" {
+		h.Set("Content-Disposition", `inline; filename*=UTF-8''`+urlPathEscape(name))
+	}
+	return &library.Media{Status: 200, Header: h, Body: f, Content: f, ModTime: st.ModTime()}, nil
+}
+
+// fullsize is the full resolution picture of a HEIC or RAW, made once when it is first asked for.
+func (s *Service) fullsize(ctx context.Context, a *row) (string, error) {
+	rel := thumbPath(a.Owner, a.ID, "fullsize")
+	if _, err := os.Stat(s.abs(rel)); err == nil {
+		return rel, nil
+	}
+	select {
+	case s.renders <- struct{}{}:
+		defer func() { <-s.renders }()
+	case <-ctx.Done():
+		return "", ctx.Err()
+	}
+	src, cleanup, err := s.still(ctx, a)
+	if err != nil {
+		return "", library.Errorf(library.ErrUnavailable, "can't show this photo at full size: "+err.Error())
+	}
+	defer cleanup()
+	if err := s.renderTo(ctx, src, s.abs(rel), 16384); err != nil {
+		return "", library.Errorf(library.ErrUnavailable, "can't show this photo at full size: "+err.Error())
+	}
+	return rel, nil
+}
+
+func urlPathEscape(s string) string {
+	var b strings.Builder
+	for _, c := range []byte(s) {
+		if c >= 'a' && c <= 'z' || c >= 'A' && c <= 'Z' || c >= '0' && c <= '9' || strings.IndexByte("-._~", c) >= 0 {
+			b.WriteByte(c)
+		} else {
+			fmt.Fprintf(&b, "%%%02X", c)
+		}
+	}
+	return b.String()
+}
+
+// Download is a ZIP of the originals, written while it is sent.
+func (l *Lib) Download(ctx context.Context, ids []string) (*library.Media, error) {
+	var list []*row
+	for _, id := range ids {
+		a, err := l.asset(ctx, id)
+		if err != nil {
+			return nil, err
+		}
+		list = append(list, a)
+	}
+	pr, pw := io.Pipe()
+	go func() {
+		zw := zip.NewWriter(pw)
+		used := map[string]int{}
+		var err error
+		for _, a := range list {
+			name := a.Name
+			if n := used[strings.ToLower(name)]; n > 0 {
+				name = fmt.Sprintf("%s+%d%s", strings.TrimSuffix(name, path.Ext(name)), n, path.Ext(name))
+			}
+			used[strings.ToLower(a.Name)]++
+			var w io.Writer
+			if w, err = zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store, Modified: parseClock(a.SortAt)}); err != nil {
+				break
+			}
+			var f *os.File
+			if f, err = os.Open(l.s.abs(a.Path)); err != nil {
+				break
+			}
+			_, err = io.Copy(w, f)
+			f.Close()
+			if err != nil {
+				break
+			}
+		}
+		if err == nil {
+			err = zw.Close()
+		}
+		pw.CloseWithError(err)
+	}()
+	h := http.Header{}
+	h.Set("Content-Type", "application/zip")
+	return &library.Media{Status: 200, Header: h, Body: pr}, nil
+}
+
+func parseClock(s string) time.Time {
+	t, _ := time.Parse("2006-01-02T15:04:05", s)
+	return t
+}
+
+// Stack puts photos on one stack, the first on top (Photo Lab's edited copy on its original).
+func (l *Lib) Stack(ctx context.Context, ids []string) (*library.Stack, error) {
+	ids = l.s.resolve(ctx, ids)
+	if len(ids) < 2 {
+		return nil, library.Errorf(library.ErrInvalid, "a stack needs at least two photos")
+	}
+	for _, id := range ids {
+		if _, err := l.own(ctx, id); err != nil {
+			return nil, err
+		}
+	}
+	tx, err := l.s.w.BeginTx(ctx, nil)
+	if err != nil {
+		return nil, err
+	}
+	defer tx.Rollback()
+	// photos already on stacks bring their stacks along
+	var old []string
+	for _, id := range ids {
+		var sid sql.NullString
+		_ = tx.QueryRowContext(ctx, `SELECT stack_id FROM native_assets WHERE id=?`, id).Scan(&sid)
+		if sid.Valid {
+			old = append(old, sid.String)
+		}
+	}
+	all := append([]string(nil), ids...)
+	for _, sid := range old {
+		rows, err := tx.QueryContext(ctx, `SELECT id FROM native_assets WHERE stack_id=?`, sid)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var id string
+			if rows.Scan(&id) == nil && !contains(all, id) {
+				all = append(all, id)
+			}
+		}
+		rows.Close()
+	}
+	st := library.Stack{ID: NewID(), PrimaryID: ids[0], IDs: all}
+	if _, err := tx.ExecContext(ctx, `INSERT INTO native_stacks(id, owner_id, primary_id, created_at) VALUES(?,?,?,?)`, st.ID, l.u.ID, st.PrimaryID, l.s.stamp()); err != nil {
+		return nil, err
+	}
+	for _, id := range all {
+		if _, err := tx.ExecContext(ctx, `UPDATE native_assets SET stack_id=? WHERE id=?`, st.ID, id); err != nil {
+			return nil, err
+		}
+	}
+	for _, sid := range old {
+		if _, err := tx.ExecContext(ctx, `DELETE FROM native_stacks WHERE id=?`, sid); err != nil {
+			return nil, err
+		}
+	}
+	return &st, tx.Commit()
+}
+
+func contains(v []string, s string) bool {
+	for _, x := range v {
+		if x == s {
+			return true
+		}
+	}
+	return false
+}
+
+func (l *Lib) Edits(ctx context.Context, id string) ([]library.Edit, error) {
+	if _, err := l.asset(ctx, id); err != nil {
+		return nil, err
+	}
+	return []library.Edit{}, nil
+}
+
+func (l *Lib) SetEdits(ctx context.Context, id string, edits []library.Edit) error {
+	return library.Errorf(library.ErrNotSupported, "The Pocket library has no reversible edits yet")
+}
+
+func (l *Lib) ClearEdits(ctx context.Context, id string) error {
+	return library.Errorf(library.ErrNotSupported, "The Pocket library has no reversible edits yet")
+}
+
+// ---- albums ----
+
+func (l *Lib) albumAccess(ctx context.Context, id string) (owner int64, role string, err error) {
+	err = l.s.qr(ctx, `SELECT owner_id FROM native_albums WHERE id=?`, id).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, "", library.ErrNotFound
+	}
+	if err != nil {
+		return 0, "", err
+	}
+	if owner == l.u.ID {
+		return owner, "owner", nil
+	}
+	if err := l.s.qr(ctx, `SELECT role FROM native_album_members WHERE album_id=? AND user_id=?`, id, l.u.ID).Scan(&role); err != nil {
+		return 0, "", library.ErrNotFound
+	}
+	return owner, role, nil
+}
+
+func (l *Lib) readAlbum(ctx context.Context, id string, members bool) (*library.Album, error) {
+	var al library.Album
+	var cover sql.NullString
+	var owner int64
+	var start, end sql.NullString
+	err := l.s.qr(ctx, `SELECT al.id, al.name, al.description, al.cover_id, al.owner_id,
+		(SELECT COUNT(1) FROM native_album_assets aa JOIN native_assets a ON a.id=aa.asset_id WHERE aa.album_id=al.id AND a.trashed_at IS NULL),
+		(SELECT MIN(a.sort_at) FROM native_album_assets aa JOIN native_assets a ON a.id=aa.asset_id WHERE aa.album_id=al.id AND a.trashed_at IS NULL),
+		(SELECT MAX(a.sort_at) FROM native_album_assets aa JOIN native_assets a ON a.id=aa.asset_id WHERE aa.album_id=al.id AND a.trashed_at IS NULL),
+		EXISTS (SELECT 1 FROM native_album_members m WHERE m.album_id=al.id)
+		FROM native_albums al WHERE al.id=?`, id).Scan(&al.ID, &al.Name, &al.Description, &cover, &owner, &al.Count, &start, &end, &al.Shared)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, library.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	al.Start, al.End = start.String, end.String
+	if cover.Valid {
+		al.CoverID = cover.String
+	} else {
+		_ = l.s.qr(ctx, `SELECT a.id FROM native_album_assets aa JOIN native_assets a ON a.id=aa.asset_id WHERE aa.album_id=? AND a.trashed_at IS NULL
+			ORDER BY a.sort_at DESC LIMIT 1`, id).Scan(&al.CoverID)
+	}
+	if members {
+		var email, name string
+		_ = l.s.qr(ctx, `SELECT email, name FROM users WHERE id=?`, owner).Scan(&email, &name)
+		al.Members = append(al.Members, library.Member{Email: email, Name: name, Role: "owner"})
+		rows, err := l.s.r.QueryContext(ctx, `SELECT u.email, u.name, m.role FROM native_album_members m JOIN users u ON u.id=m.user_id
+			WHERE m.album_id=? ORDER BY u.name, u.email`, id)
+		if err == nil {
+			for rows.Next() {
+				var m library.Member
+				if rows.Scan(&m.Email, &m.Name, &m.Role) == nil {
+					al.Members = append(al.Members, m)
+				}
+			}
+			rows.Close()
+		}
+	}
+	return &al, nil
+}
+
+func (l *Lib) Albums(ctx context.Context) ([]library.Album, error) {
+	rows, err := l.s.r.QueryContext(ctx, `SELECT id FROM native_albums al WHERE al.owner_id=? OR EXISTS
+		(SELECT 1 FROM native_album_members m WHERE m.album_id=al.id AND m.user_id=?) ORDER BY al.updated_at DESC`, l.u.ID, l.u.ID)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			ids = append(ids, id)
+		}
+	}
+	rows.Close()
+	out := []library.Album{}
+	for _, id := range ids {
+		al, err := l.readAlbum(ctx, id, false)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, *al)
+	}
+	return out, nil
+}
+
+func (l *Lib) Album(ctx context.Context, id string) (*library.Album, error) {
+	if _, _, err := l.albumAccess(ctx, id); err != nil {
+		return nil, err
+	}
+	return l.readAlbum(ctx, id, true)
+}
+
+func (l *Lib) CreateAlbum(ctx context.Context, name string, ids []string) (*library.Album, error) {
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 200 {
+		return nil, library.Errorf(library.ErrInvalid, "an album needs a name")
+	}
+	id := NewID()
+	now := l.s.stamp()
+	if _, err := l.s.w.ExecContext(ctx, `INSERT INTO native_albums(id, owner_id, name, created_at, updated_at) VALUES(?,?,?,?,?)`, id, l.u.ID, name, now, now); err != nil {
+		return nil, err
+	}
+	if len(ids) > 0 {
+		if _, err := l.AddToAlbum(ctx, id, ids); err != nil {
+			return nil, err
+		}
+	}
+	return l.readAlbum(ctx, id, true)
+}
+
+func (l *Lib) RenameAlbum(ctx context.Context, id, name string) (*library.Album, error) {
+	if _, role, err := l.albumAccess(ctx, id); err != nil {
+		return nil, err
+	} else if role != "owner" {
+		return nil, library.Errorf(library.ErrNotFound, "only the album's owner can rename it")
+	}
+	name = strings.TrimSpace(name)
+	if name == "" || len(name) > 200 {
+		return nil, library.Errorf(library.ErrInvalid, "an album needs a name")
+	}
+	if _, err := l.s.w.ExecContext(ctx, `UPDATE native_albums SET name=?, updated_at=? WHERE id=?`, name, l.s.stamp(), id); err != nil {
+		return nil, err
+	}
+	return l.readAlbum(ctx, id, true)
+}
+
+func (l *Lib) DeleteAlbum(ctx context.Context, id string) error {
+	if _, role, err := l.albumAccess(ctx, id); err != nil {
+		return err
+	} else if role != "owner" {
+		return library.Errorf(library.ErrNotFound, "only the album's owner can delete it")
+	}
+	_, err := l.s.w.ExecContext(ctx, `DELETE FROM native_albums WHERE id=?`, id)
+	return err
+}
+
+func (l *Lib) AddToAlbum(ctx context.Context, id string, ids []string) (*library.AlbumChange, error) {
+	if _, role, err := l.albumAccess(ctx, id); err != nil {
+		return nil, err
+	} else if role != "owner" && role != "editor" {
+		return nil, library.Errorf(library.ErrNotFound, "you can only look at this album")
+	}
+	ch := &library.AlbumChange{Done: []string{}}
+	now := l.s.stamp()
+	for i, aid := range l.s.resolve(ctx, ids) {
+		a, err := l.asset(ctx, aid)
+		if err != nil {
+			ch.Failed = append(ch.Failed, library.Failure{ID: ids[i], Reason: "not found"})
+			continue
+		}
+		res, err := l.s.w.ExecContext(ctx, `INSERT OR IGNORE INTO native_album_assets(album_id, asset_id, added_by, added_at) VALUES(?,?,?,?)`, id, a.ID, l.u.ID, now)
+		if err != nil {
+			return nil, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			ch.Failed = append(ch.Failed, library.Failure{ID: ids[i], Reason: "duplicate"})
+			continue
+		}
+		ch.Done = append(ch.Done, ids[i])
+	}
+	_, _ = l.s.w.ExecContext(ctx, `UPDATE native_albums SET updated_at=? WHERE id=?`, now, id)
+	return ch, nil
+}
+
+func (l *Lib) RemoveFromAlbum(ctx context.Context, id string, ids []string) (*library.AlbumChange, error) {
+	if _, role, err := l.albumAccess(ctx, id); err != nil {
+		return nil, err
+	} else if role != "owner" && role != "editor" {
+		return nil, library.Errorf(library.ErrNotFound, "you can only look at this album")
+	}
+	ch := &library.AlbumChange{Done: []string{}}
+	for i, aid := range l.s.resolve(ctx, ids) {
+		res, err := l.s.w.ExecContext(ctx, `DELETE FROM native_album_assets WHERE album_id=? AND asset_id=?`, id, aid)
+		if err != nil {
+			return nil, err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			ch.Failed = append(ch.Failed, library.Failure{ID: ids[i], Reason: "not_found"})
+			continue
+		}
+		ch.Done = append(ch.Done, ids[i])
+	}
+	return ch, nil
+}
+
+// ---- people (faces come with the ML add-on, or with a library moved in) ----
+
+func (l *Lib) People(ctx context.Context, q library.PeopleQuery) (*library.People, error) {
+	size := q.Size
+	if size <= 0 {
+		size = 100
+	}
+	page := max(q.Page, 1)
+	out := &library.People{Items: []library.Person{}}
+	_ = l.s.qr(ctx, `SELECT COUNT(1) FROM native_people WHERE owner_id=? AND (hidden=0 OR ?)`, l.u.ID, q.Hidden).Scan(&out.Total)
+	rows, err := l.s.r.QueryContext(ctx, `SELECT id, name, birth_date, hidden FROM native_people WHERE owner_id=? AND (hidden=0 OR ?)
+		ORDER BY name='' , name, id LIMIT ? OFFSET ?`, l.u.ID, q.Hidden, size, (page-1)*size)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var p library.Person
+		if err := rows.Scan(&p.ID, &p.Name, &p.BirthDate, &p.Hidden); err != nil {
+			return nil, err
+		}
+		out.Items = append(out.Items, p)
+	}
+	out.More = page*size < out.Total
+	return out, rows.Err()
+}
+
+func (l *Lib) Person(ctx context.Context, id string) (*library.Person, error) {
+	var p library.Person
+	err := l.s.qr(ctx, `SELECT id, name, birth_date, hidden FROM native_people WHERE id=? AND owner_id=?`, id, l.u.ID).Scan(&p.ID, &p.Name, &p.BirthDate, &p.Hidden)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, library.ErrNotFound
+	}
+	return &p, err
+}
+
+func (l *Lib) RenamePerson(ctx context.Context, id, name string) (*library.Person, error) {
+	if _, err := l.Person(ctx, id); err != nil {
+		return nil, err
+	}
+	if _, err := l.s.w.ExecContext(ctx, `UPDATE native_people SET name=?, updated_at=? WHERE id=? AND owner_id=?`, strings.TrimSpace(name), l.s.stamp(), id, l.u.ID); err != nil {
+		return nil, err
+	}
+	return l.Person(ctx, id)
+}
+
+func (l *Lib) PersonThumbnail(ctx context.Context, id string) (*library.Media, error) {
+	return nil, library.Errorf(library.ErrNotFound, "no face picture yet")
+}
+
+// ---- shared links (not in the Pocket library yet) ----
+
+func (l *Lib) SharedLinks(ctx context.Context) ([]library.SharedLink, error) {
+	return []library.SharedLink{}, nil
+}
+
+func (l *Lib) CreateSharedLink(ctx context.Context, in library.SharedLinkInput) (*library.SharedLink, error) {
+	return nil, library.Errorf(library.ErrNotSupported, "The Pocket library has no shared links yet")
+}
+
+func (l *Lib) DeleteSharedLink(ctx context.Context, id string) error {
+	return library.Errorf(library.ErrNotSupported, "The Pocket library has no shared links yet")
+}

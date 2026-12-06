@@ -90,6 +90,15 @@ func (s *Server) upstream(ctx context.Context, c *connection, method, path strin
 }
 func (s *Server) handleConnection(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r.Context())
+	if s.driver() == library.DriverNative {
+		out := map[string]any{"connected": s.native != nil, "via": "native", "driver": s.driver(), "core": s.core.Configured(),
+			"user": map[string]any{"name": u.Name, "email": u.Email}}
+		if s.native == nil {
+			out["message"] = errNoNative.Error()
+		}
+		writeJSON(w, 200, out)
+		return
+	}
 	c, e := s.connection(r.Context(), u)
 	if e != nil {
 		writeJSON(w, 200, map[string]any{"connected": false, "message": e.Error(), "server_configured": s.cfg.ImmichURL != "", "public_url": s.cfg.ImmichPublicURL, "core": s.core.Configured(), "bundled": s.bundledOn(), "driver": s.driver()})
@@ -226,6 +235,7 @@ func allowedImmich(method, path string) bool {
 	}
 	return false
 }
+
 // handleImmich is the legacy /api/v1/immich/* alias, kept for apps that
 // haven't moved to /api/v1/photos yet and for addresses stored before
 // (thumbnail URLs in Search, Day and Core). On an Immich install it passes the
