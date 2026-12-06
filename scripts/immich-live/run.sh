@@ -19,6 +19,12 @@ PIN="$REPO/internal/immichpin/pin.json"
 PORT="${IMMICH_TEST_PORT:-18145}"
 PROJECT=pocket-photos-immichtest
 STATE_DIR="${IMMICH_TEST_STATE_DIR:-${XDG_STATE_HOME:-$HOME/.local/state}/pocket-photos-immich}"
+# one lock per machine: every run uses the same compose project and port
+LOCK="${XDG_RUNTIME_DIR:-/tmp}/pocket-photos-immichtest.lock"
+take_lock() { # the nightly holds it for its whole run and says so
+  [[ "${IMMICH_TEST_LOCK_HELD:-}" == 1 ]] && return 0
+  exec 9>"$LOCK"; flock -n 9 || { log "another live test is running"; exit 75; }
+}
 mkdir -p "$STATE_DIR"
 export PATH="$HOME/.nix-profile/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin:$PATH"
 
@@ -90,16 +96,16 @@ case "$cmd" in
   up) up "$@" ;;
   down) down ;;
   contract)
-    exec 9>"$STATE_DIR/.lock"; flock -n 9 || { log "another live test is running"; exit 75; }
+    take_lock
     down; trap down EXIT
     up "$@" && contract_and_pocket ;;
   record)
-    exec 9>"$STATE_DIR/.lock"; flock -n 9 || { log "another live test is running"; exit 75; }
+    take_lock
     down; trap down EXIT
     up && contract_and_pocket record ;;
   upgrade)
     [[ $# -eq 4 ]] || { echo "usage: run.sh upgrade FROM_SERVER FROM_ML TO_SERVER TO_ML" >&2; exit 2; }
-    exec 9>"$STATE_DIR/.lock"; flock -n 9 || { log "another live test is running"; exit 75; }
+    take_lock
     down; trap down EXIT
     up "$1" "$2"
     state="$STATE_DIR/contract-state.json"

@@ -59,6 +59,8 @@ scripts/immich-live/rehearse-rollback.sh                 # docs/immich-rollback.
 
 The test Immich listens on `127.0.0.1:18145` (`IMMICH_TEST_PORT`), uses throwaway volumes and keeps its
 machine-learning models in the volume `pocket-photos-immichtest-models` between runs.
+There is one test stack per machine: hand runs and the rehearsal refuse to start while another run holds it, and
+the nightly waits for them (up to 2 hours).
 
 ## On the owner's server
 
@@ -71,6 +73,10 @@ machine-learning models in the volume `pocket-photos-immichtest-models` between 
   Immich: to the newest candidate that passed in the last 48 hours, never backwards, a new major only after
   `touch ~/container-autoupdate/immich-approve-<version>`. It dumps the database first and rolls database and
   images back together if the new Immich doesn't come up healthy; a failed version goes on hold.
+- To try a prerelease or any other version as the candidate:
+  `IMMICH_NIGHTLY_CANDIDATE=4.0.0-rc.0 IMMICH_TEST_STATE_DIR=/tmp/try IMMICH_ISSUE_ENV=/nonexistent scripts/immich-live/nightly.sh`
+  (a separate state dir keeps it out of the gate; the issue is only queued). The gate never takes a prerelease.
+- 4.0.0-rc.0 (2026-12-06): the contract and Pocket Photos' own code pass against a fresh install.
 
 ## Moving the pin (a Pocket Photos release)
 

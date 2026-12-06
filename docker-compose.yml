@@ -98,15 +98,19 @@ services:
       - |
         set -u
         pin=$${IMMICH_PIN%@*}; pin=$${pin##*:}; pin=$${pin#v}
+        # order Immich versions: x.y.z after its prereleases x.y.z-rc.N (sort -V alone puts it before them)
+        key() { awk -F- '{ print ($$2 == "" ? $$1 ".1" : $$1 ".0." $$2) "\t" $$0 }' | sort -V | tail -n1 | cut -f2; }
         for i in $$(seq 1 60); do pg_isready -q && break; sleep 2; done
         if ! known=$$(psql -XAtc "SELECT to_regclass('public.version_history') IS NOT NULL"); then
           echo "immich-pin-guard: can't read Immich's database; not starting Immich"; exit 1
         fi
         have=""
-        if [ "$$known" = "t" ]; then have=$$(psql -XAtc "SELECT version FROM version_history" | sed 's/^v//' | sort -V | tail -n1); fi
+        if [ "$$known" = "t" ]; then have=$$(psql -XAtc "SELECT version FROM version_history" | sed 's/^v//' | grep . | key); fi
         if [ -z "$$have" ]; then echo "immich-pin-guard: new library; Immich $$pin may start"; exit 0; fi
-        case "$$pin" in ""|*[!0-9.]*) echo "immich-pin-guard: '$$pin' isn't an exact Immich release (x.y.z); not starting Immich on a library at $$have"; exit 1;; esac
-        if [ "$$(printf '%s\n%s\n' "$$have" "$$pin" | sort -V | tail -n1)" != "$$pin" ]; then
+        if ! echo "$$pin" | grep -Eq '^[0-9]+\.[0-9]+\.[0-9]+(-[0-9A-Za-z.]+)?$$'; then
+          echo "immich-pin-guard: '$$pin' isn't an exact Immich release (x.y.z); not starting Immich on a library at $$have"; exit 1
+        fi
+        if [ "$$(printf '%s\n%s\n' "$$have" "$$pin" | key)" != "$$pin" ]; then
           echo "immich-pin-guard: REFUSED. Immich $$pin is pinned, but this library was already opened by Immich $$have."
           echo "Immich can't move its database back to an older version. Pin $$have or newer, or restore a backup taken with $$pin (docs/immich-rollback.md)."
           exit 1

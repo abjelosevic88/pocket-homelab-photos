@@ -324,3 +324,24 @@ func TestImmichVersionCheck(t *testing.T) {
 	}
 	_ = fake
 }
+
+// Immich 4.0.0-rc.0 broke the first version reader (found by the nightly candidate test):
+// the prerelease isn't always null or text.
+func TestParseImmichVersion(t *testing.T) {
+	cases := map[string]string{
+		`{"major":3,"minor":4,"patch":2,"prerelease":null,"featureLevel":2}`: "3.4.2",
+		`{"major":4,"minor":0,"patch":0,"prerelease":"rc.0"}`:                "4.0.0-rc.0",
+		`{"major":4,"minor":0,"patch":0,"prerelease":["rc",0]}`:              "4.0.0-rc.0",
+		`{"major":4,"minor":0,"patch":0,"prerelease":1}`:                     "4.0.0-1",
+		`{"major":4,"minor":0,"patch":0}`:                                    "4.0.0",
+	}
+	for in, want := range cases {
+		v, err := parseImmichVersion(strings.NewReader(in))
+		if err != nil || v.String() != want {
+			t.Errorf("%s: %v %v, want %s", in, v, err, want)
+		}
+	}
+	if _, err := parseImmichVersion(strings.NewReader(`{"minor":1}`)); err == nil {
+		t.Error("a version without major was read")
+	}
+}

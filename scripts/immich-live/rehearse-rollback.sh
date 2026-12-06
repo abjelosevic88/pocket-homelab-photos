@@ -26,7 +26,7 @@ BK="$STATE_DIR/rehearsal-backup"
 REPORT="$STATE_DIR/rehearsal-$(date +%Y%m%d-%H%M).md"
 STATE="$STATE_DIR/contract-state.json"
 mkdir -p "$BK"
-exec 9>"$STATE_DIR/.lock"; flock -n 9 || { log "another live test is running"; exit 75; }
+take_lock
 step() { log "== $*"; echo "- $*" >>"$REPORT"; }
 die() { log "REHEARSAL FAILED: $*"; echo "- **FAILED: $***" >>"$REPORT"; exit 1; }
 sql() { docker exec "$DB" psql -U postgres -d immich -XAtc "$1"; }

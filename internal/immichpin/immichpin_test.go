@@ -125,6 +125,11 @@ func TestComposeGuardRefusesALowerPin(t *testing.T) {
 		{"lower pin", "v3.4.1", "t", `v3.3.6\nv3.4.2\nv3.4.1\n`, "", false},
 		{"patch 10 after 9", "v3.4.9", "t", `v3.4.10\n`, "", false},
 		{"floating tag on a library", "release", "t", `v3.4.2\n`, "", false},
+		{"floating major tag", "v3", "t", `v3.4.2\n`, "", false},
+		{"next major's prerelease", "v4.0.0-rc.0", "t", `v3.4.2\n`, "", true},
+		{"a prerelease after its release", "v4.0.0-rc.0", "t", `v3.4.2\nv4.0.0-rc.0\nv4.0.0\n`, "", false},
+		{"the release after its prerelease", "v4.0.0", "t", `v3.4.2\nv4.0.0-rc.0\n`, "", true},
+		{"a later prerelease", "v4.0.0-rc.1", "t", `v4.0.0-rc.0\n`, "", true},
 		{"database unreadable", "v3.4.2", "t", "", "1", false},
 	}
 	for _, c := range cases {

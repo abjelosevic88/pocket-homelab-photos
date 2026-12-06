@@ -10,8 +10,11 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"io"
 	"net/http"
+	"strconv"
+	"strings"
 	"sync"
 	"time"
 
@@ -48,19 +51,41 @@ func (s *Server) immichVersion(ctx context.Context, c *connection) (immichpin.Ve
 	if res.StatusCode != http.StatusOK {
 		return immichpin.Version{}, errors.New("Immich didn't say its version (" + res.Status + ")")
 	}
-	var out struct {
-		Major      *int   `json:"major"`
-		Minor      *int   `json:"minor"`
-		Patch      *int   `json:"patch"`
-		Prerelease string `json:"prerelease"`
+	v, err := parseImmichVersion(io.LimitReader(res.Body, 64<<10))
+	if err != nil {
+		return immichpin.Version{}, err
 	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&out); err != nil || out.Major == nil || out.Minor == nil || out.Patch == nil {
-		return immichpin.Version{}, errors.New("Immich's version answer could not be read")
-	}
-	v := immichpin.Version{Major: *out.Major, Minor: *out.Minor, Patch: *out.Patch, Pre: out.Prerelease}
 	immichVersions.Lock()
 	immichVersions.m[c.Base] = versionSeen{v, time.Now()}
 	immichVersions.Unlock()
+	return v, nil
+}
+
+// parseImmichVersion reads GET /server/version. Only major, minor and patch must be there;
+// "prerelease" has been null, and may be text, a list ("rc", 0) or a number in other releases.
+func parseImmichVersion(r io.Reader) (immichpin.Version, error) {
+	var out struct {
+		Major      *int `json:"major"`
+		Minor      *int `json:"minor"`
+		Patch      *int `json:"patch"`
+		Prerelease any  `json:"prerelease"`
+	}
+	if err := json.NewDecoder(r).Decode(&out); err != nil || out.Major == nil || out.Minor == nil || out.Patch == nil {
+		return immichpin.Version{}, errors.New("Immich's version answer could not be read")
+	}
+	v := immichpin.Version{Major: *out.Major, Minor: *out.Minor, Patch: *out.Patch}
+	switch p := out.Prerelease.(type) {
+	case string:
+		v.Pre = p
+	case float64:
+		v.Pre = strconv.FormatFloat(p, 'f', -1, 64)
+	case []any:
+		parts := make([]string, 0, len(p))
+		for _, x := range p {
+			parts = append(parts, strings.TrimSpace(fmt.Sprint(x)))
+		}
+		v.Pre = strings.Join(parts, ".")
+	}
 	return v, nil
 }
 

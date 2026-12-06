@@ -13,7 +13,8 @@
 #  3. Any failure files a Pocket Projects issue (file-issue.sh) and sends an alert.
 #
 # Settings (environment): IMMICH_PRODUCTION_ENV — the bundled install's .env, whose
-# IMMICH_SERVER_IMAGE / IMMICH_ML_IMAGE an upgrade starts from (default: the pin).
+# IMMICH_SERVER_IMAGE an upgrade starts from (default: the pin); IMMICH_NIGHTLY_CANDIDATE — test
+# this release instead of the newest stable one.
 set -uo pipefail
 export PATH="$HOME/.nix-profile/bin:/usr/local/go/bin:/usr/local/bin:/usr/bin:/bin"
 
@@ -42,6 +43,10 @@ DAY=$(date +%Y%m%d)
 LOG="$LOGS/nightly-$DAY.log"
 exec > >(tee -a "$LOG") 2>&1
 exec 8>"$STATE_DIR/.nightly.lock"; flock -n 8 || { echo "a nightly run is already going"; exit 0; }
+# the test stack is one per machine: wait (up to 2 h) for a hand run or a rehearsal to finish
+exec 7>"${XDG_RUNTIME_DIR:-/tmp}/pocket-photos-immichtest.lock"
+flock -w 7200 7 || { echo "the Immich test stack stayed busy for 2 hours; skipping tonight"; exit 0; }
+export IMMICH_TEST_LOCK_HELD=1
 
 log() { echo "[$(date +%H:%M:%S)] $*"; }
 ver() { local t="${1%@*}"; t="${t##*:}"; t="${t#v}"; echo "${t%%-*}"; }
@@ -115,8 +120,10 @@ if [[ -n "${IMMICH_PRODUCTION_ENV:-}" && -r "$IMMICH_PRODUCTION_ENV" ]]; then
   [[ -n "$ps" ]] && FROM_SERVER="$ps"
 fi
 FROM_VERSION=$(ver "$FROM_SERVER")
-LATEST=$(curl -fsS -m 30 'https://api.github.com/repos/immich-app/immich/releases?per_page=20' \
-  | jq -r '[.[] | select(.draft == false and .prerelease == false) | .tag_name] | first // empty' | sed 's/^v//')
+# IMMICH_NIGHTLY_CANDIDATE=4.0.0-rc.0 tests a release by hand (a prerelease too); the updater still
+# moves the bundled Immich only to a passed release, and to a new major only when approved.
+LATEST="${IMMICH_NIGHTLY_CANDIDATE:-$(curl -fsS -m 30 'https://api.github.com/repos/immich-app/immich/releases?per_page=20' \
+  | jq -r '[.[] | select(.draft == false and .prerelease == false) | .tag_name] | first // empty' | sed 's/^v//')}"
 if [[ -z "$LATEST" ]]; then
   log "couldn't read Immich's releases; no candidate tonight"
 elif newer "$LATEST" "$FROM_VERSION"; then
