@@ -2,12 +2,8 @@ package server
 
 import (
 	"context"
-	"crypto/sha256"
-	"encoding/hex"
-	"encoding/json"
 	"errors"
 	"fmt"
-	"io"
 	"net/http"
 	"sort"
 	"strconv"
@@ -16,6 +12,7 @@ import (
 	"time"
 
 	core "github.com/abjelosevic88/pocket-homelab-core/sdk"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
 )
 
 // Photos for the apps that bring the box together (capabilities in links.go):
@@ -41,7 +38,7 @@ const (
 // no Immich connected here, or their Immich switched off or not set in Pocket Core.
 func noLibrary(err error) bool {
 	var le *core.LinkError
-	return errors.Is(err, errNotConnected) || errors.Is(err, errNoImmichKey) || errors.As(err, &le)
+	return errors.Is(err, errNotConnected) || errors.Is(err, errNoImmichKey) || errors.Is(err, errNoNative) || errors.As(err, &le)
 }
 
 // zone is the box's time zone (TZ), for a caller that did not say the person's.
@@ -54,34 +51,36 @@ func (s *Server) zone() *time.Location {
 	return time.Local
 }
 
-func photoURL(id string) string   { return "/?photo=" + id }
-func photoThumb(id string) string { return "/api/v1/immich/assets/" + id + "/thumbnail?size=thumbnail" }
+func photoURL(id string) string { return "/?photo=" + id }
 
-func photoKind(a immichAsset) string {
-	if strings.EqualFold(a.Type, "VIDEO") {
+// photoThumb is a photo's thumbnail on Pocket's own route (sdk.PhotoThumbnailPath).
+func photoThumb(id string) string { return core.PhotoThumbnailPath(id, core.PhotoThumbnail) }
+
+func photoKind(a library.Asset) string {
+	if a.IsVideo() {
 		return "video"
 	}
 	return "photo"
 }
 
 // kindWord names a photo nothing else is known about.
-func kindWord(a immichAsset) string {
-	if photoKind(a) == "video" {
+func kindWord(a library.Asset) string {
+	if a.IsVideo() {
 		return "Video"
 	}
 	return "Photo"
 }
 
-// takenAt is the moment a photo was taken; ok is false when Immich did not say.
-func takenAt(a immichAsset) (time.Time, bool) {
-	t, err := time.Parse(time.RFC3339, a.FileCreatedAt)
+// takenAt is the moment a photo was taken; ok is false when the library did not say.
+func takenAt(a library.Asset) (time.Time, bool) {
+	t, err := time.Parse(time.RFC3339, a.Taken)
 	return t, err == nil
 }
 
 // wallClock is the date and time on the clock where the photo was taken (the
-// day Immich files it under), whatever the time zone was.
-func wallClock(a immichAsset) (time.Time, bool) {
-	if t, err := time.Parse(time.RFC3339, a.LocalDateTime); err == nil {
+// day the library files it under), whatever the time zone was.
+func wallClock(a library.Asset) (time.Time, bool) {
+	if t, err := time.Parse("2006-01-02T15:04:05", a.TakenAt); err == nil {
 		return t.UTC(), true
 	}
 	t, ok := takenAt(a)
@@ -90,8 +89,8 @@ func wallClock(a immichAsset) (time.Time, bool) {
 
 // photoPlace is the town a photo was taken in (else the region or country)
 // and the country to say after it.
-func photoPlace(a immichAsset) (place, country string) {
-	x := a.ExifInfo
+func photoPlace(a library.Asset) (place, country string) {
+	x := a.Place
 	if x == nil {
 		return "", ""
 	}
@@ -103,7 +102,7 @@ func photoPlace(a immichAsset) (place, country string) {
 }
 
 // photoPeople are the named people in a photo: "Ana", "Ana and Marko", "Ana, Marko and 2 more".
-func photoPeople(a immichAsset) string {
+func photoPeople(a library.Asset) string {
 	names := []string{}
 	for _, p := range a.People {
 		if n := strings.TrimSpace(p.Name); n != "" {
@@ -121,19 +120,14 @@ func photoPeople(a immichAsset) string {
 	return names[0] + ", " + names[1] + fmt.Sprintf(" and %d more", len(names)-2)
 }
 
-func photoCamera(a immichAsset) string {
-	if a.ExifInfo == nil {
+func photoCamera(a library.Asset) string {
+	if a.Camera == nil {
 		return ""
 	}
-	return strings.TrimSpace(a.ExifInfo.Make + " " + a.ExifInfo.Model)
+	return strings.TrimSpace(a.Camera.Make + " " + a.Camera.Model)
 }
 
-func photoDescription(a immichAsset) string {
-	if a.ExifInfo == nil {
-		return ""
-	}
-	return strings.TrimSpace(a.ExifInfo.Description)
-}
+func photoDescription(a library.Asset) string { return strings.TrimSpace(a.Description) }
 
 func joinNonEmpty(sep string, parts ...string) string {
 	out := parts[:0:0]
@@ -169,7 +163,7 @@ func countWords(photos, videos int) string {
 }
 
 // countKinds counts the photos and the videos among assets.
-func countKinds(assets []immichAsset) (photos, videos int) {
+func countKinds(assets []library.Asset) (photos, videos int) {
 	for _, a := range assets {
 		if photoKind(a) == "video" {
 			videos++
@@ -184,20 +178,19 @@ func countKinds(assets []immichAsset) (photos, videos int) {
 // behind GET /photos?q= (Immich's smart search), best match first.
 func (s *Server) pocketSearch(r *http.Request, q string, limit int) ([]core.SearchItem, error) {
 	ctx := r.Context()
-	c, err := s.connection(ctx, userFrom(ctx))
+	l, err := s.library(ctx, userFrom(ctx))
 	if err != nil {
 		if noLibrary(err) {
 			return nil, nil
 		}
 		return nil, err
 	}
-	assets, _, err := s.searchAssets(ctx, c, "/search/smart", map[string]any{
-		"query": q, "size": limit, "withExif": true, "filter": map[string]any{"trashedAt": map[string]any{"eq": nil}}})
+	page, err := l.Search(ctx, library.Query{Text: q, Match: "smart", Limit: limit})
 	if err != nil {
 		return nil, err
 	}
 	out := []core.SearchItem{}
-	for _, a := range assets {
+	for _, a := range page.Items {
 		if !assetIDRe.MatchString(a.ID) || len(out) == limit {
 			continue
 		}
@@ -208,7 +201,7 @@ func (s *Server) pocketSearch(r *http.Request, q string, limit int) ([]core.Sear
 			day, clock = t.Format("2 Jan 2006"), t.Format("15:04")
 		}
 		// the day and where (else who, else the file's name): "12 Nov 2026 · Sarajevo"
-		title := joinNonEmpty(" · ", day, firstNonEmpty(place, people, a.OriginalFileName))
+		title := joinNonEmpty(" · ", day, firstNonEmpty(place, people, a.Name))
 		if place == "" {
 			people = ""
 		}
@@ -230,7 +223,7 @@ func (s *Server) pocketSearch(r *http.Request, q string, limit int) ([]core.Sear
 // shows here: nothing archived, hidden or deleted.
 func (s *Server) pocketDay(r *http.Request, date string, tz *time.Location) (*core.Day, error) {
 	ctx := r.Context()
-	c, err := s.connection(ctx, userFrom(ctx))
+	l, err := s.library(ctx, userFrom(ctx))
 	if err != nil {
 		if noLibrary(err) {
 			return nil, nil
@@ -245,34 +238,29 @@ func (s *Server) pocketDay(r *http.Request, date string, tz *time.Location) (*co
 		return nil, err
 	}
 	end := start.AddDate(0, 0, 1)
-	filter := map[string]any{"trashedAt": map[string]any{"eq": nil}, "visibility": map[string]any{"eq": "timeline"},
-		"takenAt": map[string]any{"gte": start.UTC().Format(immichTime), "lt": end.UTC().Format(immichTime)}}
-	var assets []immichAsset
+	notArchived := false
+	var assets []library.Asset
 	more, cursor := false, ""
 	for pages := 1; ; pages++ {
-		body := map[string]any{"filter": filter, "size": dayPage, "withExif": true, "withPeople": true,
-			"orderBy": map[string]string{"field": "fileCreatedAt", "direction": "asc"}}
-		if cursor != "" {
-			body["cursor"] = cursor
-		}
-		page, next, err := s.searchAssets(ctx, c, "/search/metadata", body)
+		page, err := l.Search(ctx, library.Query{Archived: &notArchived, From: start.UTC().Format(time.RFC3339), Before: end.UTC().Format(time.RFC3339),
+			Order: "asc", Limit: dayPage, Cursor: cursor, Details: true})
 		if err != nil {
 			return nil, err
 		}
-		for _, a := range page {
-			// only what was taken between the day's two midnights, whatever Immich sent
+		for _, a := range page.Items {
+			// only what was taken between the day's two midnights, whatever the library sent
 			if t, ok := takenAt(a); assetIDRe.MatchString(a.ID) && (!ok || (!t.Before(start) && t.Before(end))) {
 				assets = append(assets, a)
 			}
 		}
-		if next == "" || len(page) == 0 {
+		if page.Next == "" || len(page.Items) == 0 {
 			break
 		}
 		if pages == dayCounted/dayPage {
 			more = true
 			break
 		}
-		cursor = next
+		cursor = page.Next
 	}
 	if len(assets) == 0 {
 		return nil, nil
@@ -293,7 +281,7 @@ func (s *Server) pocketDay(r *http.Request, date string, tz *time.Location) (*co
 		a := assets[i]
 		place, _ := photoPlace(a)
 		people := photoPeople(a)
-		it := core.DayItem{ID: a.ID, Title: firstNonEmpty(place, people, a.OriginalFileName, kindWord(a)), Kind: photoKind(a),
+		it := core.DayItem{ID: a.ID, Title: firstNonEmpty(place, people, a.Name, kindWord(a)), Kind: photoKind(a),
 			URL: photoURL(a.ID), Image: photoThumb(a.ID), Note: photoDescription(a)}
 		if place == "" {
 			people = ""
@@ -335,15 +323,6 @@ type widgetKeep struct {
 	at           time.Time
 }
 
-type immichMemory struct {
-	Type     string `json:"type"`
-	MemoryAt string `json:"memoryAt"`
-	Data     struct {
-		Year int `json:"year"`
-	} `json:"data"`
-	Assets []immichAsset `json:"assets"`
-}
-
 // pocketWidget is "On this day": the earlier years with photos from today's
 // date, as the Memories page shows them. The person's way into Immich is
 // checked on every call (a library switched off in Pocket Core shows nothing
@@ -351,7 +330,7 @@ type immichMemory struct {
 func (s *Server) pocketWidget(r *http.Request) (*core.WidgetData, error) {
 	ctx := r.Context()
 	u := userFrom(ctx)
-	c, err := s.connection(ctx, u)
+	l, err := s.library(ctx, u)
 	if err != nil {
 		if noLibrary(err) {
 			return nil, nil
@@ -359,15 +338,14 @@ func (s *Server) pocketWidget(r *http.Request) (*core.WidgetData, error) {
 		return nil, err
 	}
 	today := time.Now().In(s.zone())
-	sum := sha256.Sum256([]byte(c.Base + "\x00" + c.Secret))
-	day, library := today.Format("2006-01-02"), hex.EncodeToString(sum[:])
+	day, lib := today.Format("2006-01-02"), fingerprint(l)
 	s.widgets.Lock()
 	k, ok := s.widgets.m[u.ID]
 	s.widgets.Unlock()
-	if ok && k.day == day && k.library == library && time.Since(k.at) < widgetKept {
+	if ok && k.day == day && k.library == lib && time.Since(k.at) < widgetKept {
 		return k.data, nil
 	}
-	data, err := s.onThisDay(ctx, c, today)
+	data, err := s.onThisDay(ctx, l, today)
 	if err != nil {
 		return nil, err
 	}
@@ -375,37 +353,29 @@ func (s *Server) pocketWidget(r *http.Request) (*core.WidgetData, error) {
 	if s.widgets.m == nil {
 		s.widgets.m = map[int64]widgetKeep{}
 	}
-	s.widgets.m[u.ID] = widgetKeep{day, library, data, time.Now()}
+	s.widgets.m[u.ID] = widgetKeep{day, lib, data, time.Now()}
 	s.widgets.Unlock()
 	return data, nil
 }
 
-// onThisDay asks Immich for today's "on this day" memories: one row per
-// earlier year, the nearest first (nil when there is none).
-func (s *Server) onThisDay(ctx context.Context, c *connection, today time.Time) (*core.WidgetData, error) {
-	res, err := s.upstream(ctx, c, http.MethodGet, "/memories?for="+today.Format("2006-01-02")+"&type=on_this_day", nil, http.Header{"Accept": {"application/json"}})
+// onThisDay is today's "on this day" memories: one row per earlier year, the
+// nearest first (nil when there is none).
+func (s *Server) onThisDay(ctx context.Context, l library.Library, today time.Time) (*core.WidgetData, error) {
+	memories, err := l.Memories(ctx, today.Format("2006-01-02"))
 	if err != nil {
-		return nil, errors.New("Immich request failed; check the server connection")
+		return nil, err
 	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return nil, errors.New("Immich could not list your memories (" + res.Status + ")")
-	}
-	var memories []immichMemory
-	if err := json.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(&memories); err != nil {
-		return nil, errors.New("Immich sent an answer that could not be read")
-	}
-	byYear := map[int][]immichAsset{}
+	byYear := map[int][]library.Asset{}
 	for _, m := range memories {
-		year := m.Data.Year
-		if t, err := time.Parse(time.RFC3339, m.MemoryAt); err == nil && year == 0 {
+		year := m.Year
+		if t, err := time.Parse(time.RFC3339, m.At); err == nil && year == 0 {
 			year = t.Year()
 		}
-		if (m.Type != "" && m.Type != "on_this_day") || year <= 0 || year >= today.Year() {
+		if (m.Kind != "" && m.Kind != "on_this_day") || year <= 0 || year >= today.Year() {
 			continue
 		}
 		for _, a := range m.Assets {
-			if assetIDRe.MatchString(a.ID) && !a.IsTrashed {
+			if assetIDRe.MatchString(a.ID) && !a.Trashed {
 				byYear[year] = append(byYear[year], a)
 			}
 		}
@@ -427,9 +397,9 @@ func (s *Server) onThisDay(ctx context.Context, c *connection, today time.Time) 
 		y, list := years[i], byYear[years[i]]
 		first := list[0]
 		place, _ := photoPlace(first)
-		if first.ExifInfo == nil {
+		if first.Place == nil {
 			// a memory comes without where its photos were taken: ask for the first one's
-			if full, err := s.asset(ctx, c, first.ID); err == nil {
+			if full, err := l.Asset(ctx, first.ID); err == nil {
 				place, _ = photoPlace(*full)
 			}
 		}

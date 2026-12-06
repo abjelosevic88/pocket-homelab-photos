@@ -1,17 +1,13 @@
 // Album picker and the sharing-link dialog.
 import { useState } from 'react'
-import { immich } from '../lib/api'
+import { photos } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { plural, thumb } from '../lib/photos'
-import type { Album, SharedLink } from '../lib/types'
+import type { Album } from '../lib/types'
 import { Icon } from './icons'
 import { Select } from './Select'
 import { CopyField, Field, Modal, Switch, errMsg, useToast } from './ui'
 
-/** The address recipients open: the share page on the public Immich. */
-export function shareURL(publicURL: string | undefined, s: Pick<SharedLink, 'key' | 'slug'>) {
-  return publicURL ? publicURL.replace(/\/$/, '') + '/share/' + (s.slug || s.key) : ''
-}
 
 export function AlbumPicker({ ids, onClose, onDone }: { ids: string[]; onClose: () => void; onDone: () => void }) {
   const { albums, bump } = useApp()
@@ -21,9 +17,9 @@ export function AlbumPicker({ ids, onClose, onDone }: { ids: string[]; onClose: 
   const add = async (a: Album) => {
     setBusy(true)
     try {
-      const r = await immich.put<{ id: string; success: boolean; error?: string }[]>(`/albums/${a.id}/assets`, { ids })
-      if (r?.some(x => !x.success && x.error !== 'duplicate')) throw new Error('Some photos could not be added. Check the album’s permissions.')
-      toast(`Added ${plural(ids.length, 'item')} to “${a.albumName}”`)
+      const r = await photos.addToAlbum(a.id, ids)
+      if (r?.failed?.length) throw new Error('Some photos could not be added. Check the album’s permissions.')
+      toast(`Added ${plural(ids.length, 'item')} to “${a.name}”`)
       bump(); onDone()
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
@@ -31,8 +27,8 @@ export function AlbumPicker({ ids, onClose, onDone }: { ids: string[]; onClose: 
     if (!name.trim()) return
     setBusy(true)
     try {
-      const a = await immich.post<Album>('/albums', { albumName: name.trim(), assetIds: ids })
-      toast(`Created “${a.albumName}”`)
+      const a = await photos.createAlbum(name.trim(), ids)
+      toast(`Created “${a.name}”`)
       bump(); onDone()
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
@@ -41,9 +37,9 @@ export function AlbumPicker({ ids, onClose, onDone }: { ids: string[]; onClose: 
       <div className="stack">
         <ul className="album-pick">
           {albums.map(a => (
-            <li key={a.id}><button type="button" className="album-pick-row" disabled={busy} onClick={() => add(a)} aria-label={a.albumName}>
-              {a.albumThumbnailAssetId ? <img src={thumb(a.albumThumbnailAssetId)} alt="" /> : <span className="album-pick-ph"><Icon name="album" size={16} /></span>}
-              <span className="grow"><span className="ellipsis album-pick-name">{a.albumName}</span><span className="muted xsmall">{plural(a.assetCount, 'item')}</span></span>
+            <li key={a.id}><button type="button" className="album-pick-row" disabled={busy} onClick={() => add(a)} aria-label={a.name}>
+              {a.cover_id ? <img src={thumb(a.cover_id)} alt="" /> : <span className="album-pick-ph"><Icon name="album" size={16} /></span>}
+              <span className="grow"><span className="ellipsis album-pick-name">{a.name}</span><span className="muted xsmall">{plural(a.count, 'item')}</span></span>
             </button></li>
           ))}
           {!albums.length && <li className="muted small">No albums yet.</li>}
@@ -62,7 +58,8 @@ const EXPIRY = [
 ]
 
 export function ShareDialog({ albumId, ids, onClose }: { albumId?: string; ids?: string[]; onClose: () => void }) {
-  const { connection, bump } = useApp()
+  const { connection, bump, feature } = useApp()
+  const sharing = feature('shared_links')
   const [label, setLabel] = useState('')
   const [days, setDays] = useState(7)
   const [password, setPassword] = useState('')
@@ -72,15 +69,15 @@ export function ShareDialog({ albumId, ids, onClose }: { albumId?: string; ids?:
   const [err, setErr] = useState('')
   const [url, setUrl] = useState('')
   const create = async () => {
-    if (!connection?.public_url) { setErr('Set IMMICH_PUBLIC_URL on the server so recipients can open the link.'); return }
+    if (sharing.status !== 'ok') { setErr(sharing.status === 'unavailable' ? 'Sharing is temporarily unavailable. Try again in a moment.' : sharing.reason || 'Shared links aren’t available for this library.'); return }
     setBusy(true); setErr('')
     try {
-      const v = await immich.post<SharedLink>('/shared-links', {
-        type: albumId ? 'ALBUM' : 'INDIVIDUAL', ...(albumId ? { albumId } : { assetIds: ids }),
-        description: label, password: password || null, expiresAt: days ? new Date(Date.now() + days * 86400000).toISOString() : null,
-        allowDownload, allowUpload: false, showMetadata,
+      const v = await photos.createLink({
+        ...(albumId ? { album_id: albumId } : { ids }),
+        label, password: password || undefined, expires_at: days ? new Date(Date.now() + days * 86400000).toISOString() : undefined,
+        allow_download: allowDownload, show_metadata: showMetadata,
       })
-      setUrl(shareURL(connection.public_url, v)); bump()
+      setUrl(v.url || ''); bump()
     } catch (e) { setErr(errMsg(e)) } finally { setBusy(false) }
   }
   return (

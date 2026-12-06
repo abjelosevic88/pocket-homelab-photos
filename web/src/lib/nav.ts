@@ -1,17 +1,20 @@
 // The sections of the app: sidebar entries, palette commands, titles.
 export type GalleryView = 'library' | 'favorites' | 'videos' | 'recent' | 'archive' | 'trash' | 'search' | 'album' | 'person' | 'place'
 
-export interface NavItem { to: string; label: string; icon: string; key?: string }
+import type { FeatureName } from './types'
+
+/** feature: the library feature a section needs (hidden when the library doesn't have it at all). */
+export interface NavItem { to: string; label: string; icon: string; key?: string; feature?: FeatureName }
 
 export const LIBRARY_NAV: NavItem[] = [
   { to: '/', label: 'All photos', icon: 'image', key: 'h' },
   { to: '/favorites', label: 'Favorites', icon: 'heart', key: 'f' },
   { to: '/videos', label: 'Videos', icon: 'video', key: 'v' },
-  { to: '/memories', label: 'Memories', icon: 'sparkle', key: 'm' },
+  { to: '/memories', label: 'Memories', icon: 'sparkle', key: 'm', feature: 'memories' },
   { to: '/albums', label: 'Albums', icon: 'album', key: 'a' },
-  { to: '/people', label: 'People', icon: 'users', key: 'p' },
-  { to: '/places', label: 'Places', icon: 'pin', key: 'o' },
-  { to: '/sharing', label: 'Sharing', icon: 'link', key: 's' },
+  { to: '/people', label: 'People', icon: 'users', key: 'p', feature: 'faces' },
+  { to: '/places', label: 'Places', icon: 'pin', key: 'o', feature: 'map' },
+  { to: '/sharing', label: 'Sharing', icon: 'link', key: 's', feature: 'shared_links' },
 ]
 
 export const MORE_NAV: NavItem[] = [

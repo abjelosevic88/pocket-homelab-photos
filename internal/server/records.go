@@ -2,15 +2,13 @@ package server
 
 import (
 	"context"
-	"encoding/json"
-	"errors"
-	"io"
 	"math"
 	"net/http"
 	"strings"
 	"time"
 
 	core "github.com/abjelosevic88/pocket-homelab-core/sdk"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
 )
 
 // Listed fields only (docs/records.md in pocket-homelab-core): GET
@@ -78,20 +76,18 @@ func (s *Server) records() *core.Records {
 func (s *Server) listPhotoRecords(r *http.Request) (map[string]any, error) {
 	ctx := r.Context()
 	out := map[string]any{}
-	c, err := s.connection(ctx, userFrom(ctx))
+	l, err := s.library(ctx, userFrom(ctx))
 	if err != nil {
 		if noLibrary(err) {
 			return out, nil
 		}
 		return nil, err
 	}
-	since := time.Now().AddDate(0, -recordsMonths, 0).UTC().Format(immichTime)
-	base := func() map[string]any {
-		return map[string]any{"trashedAt": map[string]any{"eq": nil}, "visibility": map[string]any{"eq": "timeline"},
-			"takenAt": map[string]any{"gte": since}}
-	}
+	since := time.Now().AddDate(0, -recordsMonths, 0).UTC().Format(time.RFC3339)
+	notArchived := false
+	base := library.Query{Archived: &notArchived, From: since}
 	recs := map[string]*photoRecord{}
-	err = s.walkAssets(ctx, c, base(), true, recordsMax, func(a immichAsset) {
+	err = walkAssets(ctx, l, base, recordsMax, func(a library.Asset) {
 		if assetIDRe.MatchString(a.ID) {
 			recs[a.ID] = photoRecordOf(a)
 		}
@@ -100,7 +96,7 @@ func (s *Server) listPhotoRecords(r *http.Request) (map[string]any, error) {
 		return nil, err
 	}
 	if len(recs) > 0 {
-		if err := s.addAlbumNames(ctx, c, base, recs); err != nil {
+		if err := addAlbumNames(ctx, l, base, recs); err != nil {
 			return nil, err
 		}
 	}
@@ -110,24 +106,20 @@ func (s *Server) listPhotoRecords(r *http.Request) (map[string]any, error) {
 	return out, nil
 }
 
-func photoRecordOf(a immichAsset) *photoRecord {
-	p := &photoRecord{ID: a.ID, MediaType: "photo", Mime: a.OriginalMimeType, Width: a.Width, Height: a.Height, Favorite: a.IsFavorite, Albums: []string{}}
-	if strings.EqualFold(a.Type, "VIDEO") {
+func photoRecordOf(a library.Asset) *photoRecord {
+	p := &photoRecord{ID: a.ID, MediaType: "photo", Mime: a.Mime, Width: a.Width, Height: a.Height, Favorite: a.Favorite, Albums: []string{}, Size: a.Size}
+	if a.IsVideo() {
 		p.MediaType = "video"
 	}
 	if t, ok := wallClock(a); ok {
 		p.TakenAt = t.Format("2006-01-02T15:04:05")
 	}
-	if x := a.ExifInfo; x != nil {
-		if p.Width == 0 {
-			p.Width, p.Height = x.ExifImageWidth, x.ExifImageHeight
-		}
-		p.Size = x.FileSizeInByte
-		p.CameraMake, p.CameraModel = strings.TrimSpace(x.Make), strings.TrimSpace(x.Model)
-		if x.Latitude != nil && x.Longitude != nil {
-			lat, lng := round3(*x.Latitude), round3(*x.Longitude)
-			p.Lat, p.Lng = &lat, &lng
-		}
+	if c := a.Camera; c != nil {
+		p.CameraMake, p.CameraModel = strings.TrimSpace(c.Make), strings.TrimSpace(c.Model)
+	}
+	if x := a.Place; x != nil && x.Lat != nil && x.Lon != nil {
+		lat, lng := round3(*x.Lat), round3(*x.Lon)
+		p.Lat, p.Lng = &lat, &lng
 	}
 	return p
 }
@@ -135,38 +127,34 @@ func photoRecordOf(a immichAsset) *photoRecord {
 // round3 keeps three decimals (about 100 m).
 func round3(f float64) float64 { return math.Round(f*1000) / 1000 }
 
-// walkAssets pages through Immich's metadata search (newest first) and hands
-// over at most max assets.
-func (s *Server) walkAssets(ctx context.Context, c *connection, filter map[string]any, exif bool, max int, each func(immichAsset)) error {
-	cursor, n := "", 0
+// walkAssets pages through a query (newest first) and hands over at most max assets.
+func walkAssets(ctx context.Context, l library.Library, q library.Query, max int, each func(library.Asset)) error {
+	n := 0
+	q.Cursor = ""
 	for n < max {
-		body := map[string]any{"filter": filter, "size": min(recordsPage, max-n), "withExif": exif,
-			"orderBy": map[string]string{"field": "fileCreatedAt", "direction": "desc"}}
-		if cursor != "" {
-			body["cursor"] = cursor
-		}
-		page, next, err := s.searchAssets(ctx, c, "/search/metadata", body)
+		q.Limit = min(recordsPage, max-n)
+		page, err := l.Search(ctx, q)
 		if err != nil {
 			return err
 		}
-		for _, a := range page {
+		for _, a := range page.Items {
 			if n < max {
 				each(a)
 				n++
 			}
 		}
-		if next == "" || len(page) == 0 {
+		if page.Next == "" || len(page.Items) == 0 {
 			break
 		}
-		cursor = next
+		q.Cursor = page.Next
 	}
 	return nil
 }
 
 // addAlbumNames names, on each listed photo, the albums it is in (the
 // person's own and those shared with them).
-func (s *Server) addAlbumNames(ctx context.Context, c *connection, filter func() map[string]any, recs map[string]*photoRecord) error {
-	albums, err := s.albumList(ctx, c)
+func addAlbumNames(ctx context.Context, l library.Library, base library.Query, recs map[string]*photoRecord) error {
+	albums, err := l.Albums(ctx)
 	if err != nil {
 		return err
 	}
@@ -175,12 +163,12 @@ func (s *Server) addAlbumNames(ctx context.Context, c *connection, filter func()
 		if i >= recordsAlbums || read >= recordsMembers {
 			break
 		}
-		if al.AssetCount == 0 || !assetIDRe.MatchString(al.ID) {
+		if al.Count == 0 || !assetIDRe.MatchString(al.ID) {
 			continue
 		}
-		f := filter()
-		f["albumIds"] = map[string]any{"any": []string{al.ID}}
-		err := s.walkAssets(ctx, c, f, false, recordsMembers-read, func(a immichAsset) {
+		q := base
+		q.AlbumID = al.ID
+		err := walkAssets(ctx, l, q, recordsMembers-read, func(a library.Asset) {
 			read++
 			if p := recs[a.ID]; p != nil && al.Name != "" {
 				p.Albums = append(p.Albums, al.Name)
@@ -191,28 +179,6 @@ func (s *Server) addAlbumNames(ctx context.Context, c *connection, filter func()
 		}
 	}
 	return nil
-}
-
-type immichAlbum struct {
-	ID         string `json:"id"`
-	Name       string `json:"albumName"`
-	AssetCount int    `json:"assetCount"`
-}
-
-func (s *Server) albumList(ctx context.Context, c *connection) ([]immichAlbum, error) {
-	res, err := s.upstream(ctx, c, http.MethodGet, "/albums", nil, http.Header{"Accept": {"application/json"}})
-	if err != nil {
-		return nil, errors.New("Immich request failed; check the server connection")
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return nil, errors.New("Immich could not list your albums (" + res.Status + ")")
-	}
-	var out []immichAlbum
-	if err := json.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(&out); err != nil {
-		return nil, errors.New("Immich sent an answer that could not be read")
-	}
-	return out, nil
 }
 
 func itoa(n int) string { return thousands(n) }

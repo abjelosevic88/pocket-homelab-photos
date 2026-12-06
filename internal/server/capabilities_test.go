@@ -330,7 +330,7 @@ func TestPocketDay(t *testing.T) {
 		t.Fatalf("day: %v", day)
 	}
 	if it := got[0]; it["id"] != id(night) || it["time"] != "00:30" || it["title"] != "Sarajevo" || it["sub"] != "Ana, Marko and Lena · Pixel 10" || it["note"] != "First snow" || it["kind"] != "photo" ||
-		it["url"] != "/?photo="+id(night) || it["image"] != "/api/v1/immich/assets/"+id(night)+"/thumbnail?size=thumbnail" {
+		it["url"] != "/?photo="+id(night) || it["image"] != "/api/v1/photos/assets/"+id(night)+"/thumbnail?size=thumbnail" {
 		t.Fatalf("just after midnight: %v", it)
 	}
 	if it := got[1]; it["id"] != id(noon) || it["time"] != "11:15" || it["title"] != "IMG_12.JPG" || it["sub"] != nil {

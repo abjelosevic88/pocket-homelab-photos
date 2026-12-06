@@ -21,11 +21,12 @@ export interface AuthStatus {
   immich?: { tested_min: string; tested_max: string; bundled: string }
 }
 
-export interface ImmichUser {
+/** Who the person is on their library (Pocket's shape, not the library's own). */
+export interface LibraryUser {
   name?: string
   email?: string
-  quotaSizeInBytes?: number | null
-  quotaUsageInBytes?: number | null
+  quota_bytes?: number | null
+  used_bytes?: number | null
 }
 
 /** GET /connection: whose Immich this person reaches, and how. */
@@ -42,105 +43,152 @@ export interface Connection {
   public_url?: string
   server_configured?: boolean
   message?: string
-  user?: ImmichUser
+  user?: LibraryUser
+  /** Where the library lives: "immich-bundled", "immich-external" or "native". */
+  driver?: string
   /** The Immich version behind this connection and whether this release was tested with it. */
   immich?: ImmichCompat
 }
 
 export interface ImmichCompat { version: string; tested: boolean; tested_min: string; tested_max: string }
 
-export interface Exif {
-  description?: string
-  city?: string | null
-  state?: string | null
-  country?: string | null
-  latitude?: number | null
-  longitude?: number | null
-  fileSizeInByte?: number
-  make?: string | null
-  model?: string | null
-  lensModel?: string | null
-  fNumber?: number | null
-  exposureTime?: string | null
-  iso?: number | null
-  focalLength?: number | null
-  exifImageWidth?: number | null
-  exifImageHeight?: number | null
-  rating?: number | null
+// ---------- Pocket's library contract (sdk/photos.go in Pocket Core) ----------
+
+export interface Place {
+  city?: string
+  state?: string
+  country?: string
+  lat?: number
+  lon?: number
+}
+
+export interface Camera {
+  make?: string
+  model?: string
+  lens?: string
+  f_number?: number
+  exposure?: string
+  iso?: number
+  focal_length?: number
 }
 
 export interface Asset {
   id: string
-  type: 'IMAGE' | 'VIDEO' | string
-  originalFileName: string
-  originalMimeType?: string
-  fileCreatedAt: string
-  localDateTime?: string
-  isFavorite: boolean
-  isTrashed: boolean
-  visibility: string
-  duration?: string | number | null
-  isEdited?: boolean
-  width?: number | null
-  height?: number | null
-  livePhotoVideoId?: string | null
-  exifInfo?: Exif
-  people?: { id: string; name: string }[]
-  thumbhash?: string | null
+  kind: 'image' | 'video' | string
+  name: string
+  mime?: string
+  /** The clock where it was taken, without a zone: "2024-06-14T18:20:00". */
+  taken_at?: string
+  /** The moment, RFC 3339. */
+  taken?: string
+  added_at?: string
+  favorite: boolean
+  archived: boolean
+  trashed: boolean
+  edited?: boolean
+  width?: number
+  height?: number
+  duration_ms?: number
+  live_video_id?: string
+  stack_id?: string
+  thumbhash?: string
+  description?: string
+  rating?: number
+  size?: number
+  place?: Place
+  camera?: Camera
+  people?: { id: string; name?: string }[]
 }
+
+export interface PhotoQuery {
+  text?: string
+  match?: 'smart' | 'metadata' | 'filename' | 'ocr'
+  kind?: 'image' | 'video' | ''
+  favorite?: boolean
+  archived?: boolean
+  trashed?: boolean
+  album_id?: string
+  person_id?: string
+  city?: string
+  from?: string
+  until?: string
+  before?: string
+  sort?: 'taken' | 'added'
+  order?: 'desc' | 'asc'
+  cursor?: string
+  limit?: number
+  details?: boolean
+}
+
+export interface PhotoPage { items: Asset[]; next?: string }
 
 export interface Album {
   id: string
-  albumName: string
+  name: string
   description?: string
-  assetCount: number
-  albumThumbnailAssetId: string | null
+  count: number
+  cover_id?: string
   shared?: boolean
-  startDate?: string
-  endDate?: string
+  start?: string
+  end?: string
+  members?: { email?: string; name?: string; role: string }[]
 }
+
+export interface AlbumChange { done: string[]; failed?: { id: string; reason: string }[] }
 
 export interface Person {
   id: string
   name: string
-  birthDate?: string | null
-  isHidden?: boolean
+  birth_date?: string
+  hidden?: boolean
 }
+
+export interface People { items: Person[]; more?: boolean; total: number }
 
 export interface Memory {
   id: string
-  memoryAt: string
-  data?: { year?: number; title?: string }
+  kind: string
+  at: string
+  year?: number
+  title?: string
   assets: Asset[]
 }
 
 export interface SharedLink {
   id: string
-  key: string
-  slug?: string | null
-  type: 'ALBUM' | 'INDIVIDUAL'
-  description?: string | null
-  password?: string | null
-  expiresAt: string | null
-  allowDownload: boolean
-  showMetadata: boolean
-  album?: Album
-  assets?: Asset[]
+  url?: string
+  kind: 'album' | 'photos'
+  label?: string
+  protected?: boolean
+  expires_at?: string
+  allow_download: boolean
+  show_metadata: boolean
+  album_id?: string
+  album_name?: string
+  cover_id?: string
+  ids?: string[]
 }
 
 export interface MapMarker {
   id: string
   lat: number
   lon: number
-  city: string | null
+  city?: string | null
   state?: string | null
-  country: string | null
-  /** A photo in a cloud rather than in Immich: its thumbnail, drawn with a hollow ring. */
+  country?: string | null
+  /** A photo in a cloud rather than in the library: its thumbnail, drawn with a hollow ring. */
   cloud?: boolean
   src?: string
 }
 
 export interface Stats { images: number; videos: number; total: number }
+
+export interface Bucket { date: string; count: number }
+
+export type FeatureName = 'smart_search' | 'faces' | 'ocr' | 'memories' | 'map' | 'shared_links' | 'viewer_edits' | 'stacks' | 'phone_backup' | 'trash'
+export interface Feature { status: 'ok' | 'needs_addon' | 'unavailable' | 'unsupported'; reason?: string }
+/** What the library can do for this person now (GET /photos/features). */
+export interface Features { contract: string; driver: string; features: Partial<Record<FeatureName, Feature>> }
 
 // ---------- clouds (docs/clouds.md) ----------
 export type CloudKind = 'nextcloud' | 'webdav' | 's3' | 'gdrive' | 'onedrive' | 'dropbox'

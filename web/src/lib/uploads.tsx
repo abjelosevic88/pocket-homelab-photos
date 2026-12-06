@@ -1,7 +1,7 @@
-// Browser uploads into the person's Immich: one at a time, with progress,
+// Browser uploads into the person's library: one at a time, with progress,
 // cancel and retry. The tray lives at the bottom right of every page.
 import React, { createContext, useCallback, useContext, useEffect, useRef, useState } from 'react'
-import { IMMICH } from './api'
+import { PHOTOS } from './api'
 import { useApp } from './app-context'
 import { bytes } from './photos'
 import { Icon } from '../components/icons'
@@ -43,24 +43,25 @@ export function UploadProvider({ children }: { children: React.ReactNode }) {
       await new Promise<void>(resolve => {
         const x = new XMLHttpRequest()
         xhr.current = x
-        x.open('POST', IMMICH + '/assets')
+        x.open('POST', PHOTOS + '/assets')
         x.setRequestHeader('X-Pocket-Source', 'web')
         x.upload.onprogress = e => { if (e.lengthComputable) update(i, { progress: Math.round((e.loaded / e.total) * 100) }) }
         x.onerror = () => { update(i, { state: 'error', error: 'Connection interrupted. Try again.' }); resolve() }
         x.onabort = () => { update(i, { state: 'cancelled' }); resolve() }
         x.onload = () => {
-          let v: { status?: string; message?: string | string[]; error?: string } | undefined
+          let v: { duplicate?: boolean; message?: string | string[]; error?: string } | undefined
           try { v = JSON.parse(x.responseText) } catch {}
           if (x.status >= 200 && x.status < 300) {
             changed = true
-            update(i, { state: v?.status === 'duplicate' ? 'duplicate' : 'done', progress: 100 })
+            update(i, { state: v?.duplicate ? 'duplicate' : 'done', progress: 100 })
           } else update(i, { state: 'error', error: (Array.isArray(v?.message) ? v.message.join(', ') : v?.message) || v?.error || 'Upload failed' })
           resolve()
         }
         const form = new FormData()
-        form.append('assetData', f, f.name)
-        form.append('fileCreatedAt', new Date(f.lastModified).toISOString())
-        form.append('fileModifiedAt', new Date(f.lastModified).toISOString())
+        // the dates first: the file streams through after them
+        form.append('taken', new Date(f.lastModified).toISOString())
+        form.append('modified', new Date(f.lastModified).toISOString())
+        form.append('file', f, f.name)
         x.send(form)
       })
     }

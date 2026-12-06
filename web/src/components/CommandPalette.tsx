@@ -2,7 +2,7 @@
 import React, { useEffect, useMemo, useRef, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useNavigate } from 'react-router-dom'
-import { immich } from '../lib/api'
+import { photos } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { faceThumb, plural, thumb } from '../lib/photos'
 import type { Person } from '../lib/types'
@@ -13,7 +13,7 @@ export interface PaletteCommand { id: string; label: string; icon: string; hint?
 let peopleCache: Person[] | null = null
 
 export function CommandPalette({ onClose, commands }: { onClose: () => void; commands: PaletteCommand[] }) {
-  const { albums, connection } = useApp()
+  const { albums, connection, feature } = useApp()
   const navigate = useNavigate()
   const [q, setQ] = useState('')
   const [hi, setHi] = useState(0)
@@ -22,8 +22,9 @@ export function CommandPalette({ onClose, commands }: { onClose: () => void; com
 
   useEffect(() => {
     if (!connection?.connected || peopleCache) return
-    immich.get<{ people: Person[] }>('/people?size=200&withHidden=false').then(r => { peopleCache = r.people.filter(p => p.name); setPeople(peopleCache) }).catch(() => {})
-  }, [connection])
+    if (feature('faces').status === 'unsupported') return
+    photos.people(1, 200).then(r => { peopleCache = r.items.filter(p => p.name); setPeople(peopleCache) }).catch(() => {})
+  }, [connection, feature])
 
   type Row = { key: string; group: string; icon: React.ReactNode; label: React.ReactNode; sub?: React.ReactNode; hint?: string; run: () => void }
   const rows = useMemo<Row[]>(() => {
@@ -31,16 +32,16 @@ export function CommandPalette({ onClose, commands }: { onClose: () => void; com
     const t = q.trim()
     const n = t.toLowerCase()
     if (t && connection?.connected) {
-      out.push({ key: 'smart', group: 'Search', icon: <Icon name="sparkles" size={16} />, label: <>Photos of “{t}”</>, sub: 'Describe what is in the photo — Immich’s smart search', run: () => navigate(`/search?q=${encodeURIComponent(t)}`) })
+      if (feature('smart_search').status === 'ok') out.push({ key: 'smart', group: 'Search', icon: <Icon name="sparkles" size={16} />, label: <>Photos of “{t}”</>, sub: 'Describe what is in the photo — smart search', run: () => navigate(`/search?q=${encodeURIComponent(t)}`) })
       out.push({ key: 'name', group: 'Search', icon: <Icon name="file" size={16} />, label: <>File names containing “{t}”</>, run: () => navigate(`/search?q=${encodeURIComponent(t)}&in=filename`) })
-      out.push({ key: 'ocr', group: 'Search', icon: <Icon name="text" size={16} />, label: <>Text in photos: “{t}”</>, run: () => navigate(`/search?q=${encodeURIComponent(t)}&in=ocr`) })
+      if (feature('ocr').status === 'ok') out.push({ key: 'ocr', group: 'Search', icon: <Icon name="text" size={16} />, label: <>Text in photos: “{t}”</>, run: () => navigate(`/search?q=${encodeURIComponent(t)}&in=ocr`) })
     }
     for (const a of albums) {
-      if (n && !a.albumName.toLowerCase().includes(n)) continue
+      if (n && !a.name.toLowerCase().includes(n)) continue
       if (!n && out.length > 4) break
       out.push({
-        key: 'a' + a.id, group: 'Albums', icon: a.albumThumbnailAssetId ? <img className="pal-thumb" src={thumb(a.albumThumbnailAssetId)} alt="" /> : <Icon name="album" size={16} />,
-        label: a.albumName, sub: plural(a.assetCount, 'item'), run: () => navigate(`/albums/${a.id}`),
+        key: 'a' + a.id, group: 'Albums', icon: a.cover_id ? <img className="pal-thumb" src={thumb(a.cover_id)} alt="" /> : <Icon name="album" size={16} />,
+        label: a.name, sub: plural(a.count, 'item'), run: () => navigate(`/albums/${a.id}`),
       })
     }
     if (n) for (const p of people) {
@@ -52,7 +53,7 @@ export function CommandPalette({ onClose, commands }: { onClose: () => void; com
       out.push({ key: c.id, group: 'Go to', icon: <Icon name={c.icon} size={16} />, label: c.label, hint: c.hint, run: c.run })
     }
     return out
-  }, [q, albums, people, commands, connection, navigate])
+  }, [q, albums, people, commands, connection, navigate, feature])
   useEffect(() => setHi(0), [q])
   useEffect(() => { list.current?.querySelector(`[data-i="${hi}"]`)?.scrollIntoView({ block: 'nearest' }) }, [hi])
 

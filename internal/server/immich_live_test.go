@@ -1,6 +1,8 @@
 package server
 
 import (
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
+	"errors"
 	"bytes"
 	"context"
 	"encoding/json"
@@ -121,49 +123,48 @@ func TestLiveImmich(t *testing.T) {
 
 	// ---- imports: an original goes in once; the same file again is a duplicate ----
 	media := immichcontract.Media()
-	upload := func(c *connection, file, name string) (int, map[string]any) {
+	upload := func(c *connection, file, name string) *library.Uploaded {
 		data, err := fs.ReadFile(media, file)
 		if err != nil {
 			t.Fatal(err)
 		}
 		when := time.Date(2024, 6, 14, 18, 20, 0, 0, time.UTC)
-		res, err := s.uploadToImmich(ctx, c, name, bytes.NewReader(data), when, when)
+		up, err := s.immichLib(c).Upload(ctx, library.Upload{Name: name, Body: bytes.NewReader(data), Taken: when, Modified: when})
 		if err != nil {
 			t.Fatalf("upload %s: %v", name, err)
 		}
-		defer res.Body.Close()
-		var out map[string]any
-		_ = json.NewDecoder(res.Body).Decode(&out)
-		return res.StatusCode, out
+		return up
 	}
-	code, first := upload(c1, "lake.jpg", "lake.jpg")
-	if code != 201 || first["status"] != "created" {
-		t.Fatalf("import: %d %v", code, first)
+	first := upload(c1, "lake.jpg", "lake.jpg")
+	if first.Duplicate || first.ID == "" {
+		t.Fatalf("import: %+v", first)
 	}
-	id, _ := first["id"].(string)
-	if code, again := upload(c1, "lake.jpg", "lake-again.jpg"); code != 200 || again["status"] != "duplicate" || again["id"] != id {
-		t.Fatalf("second import of the same file: %d %v", code, again)
+	id := first.ID
+	if again := upload(c1, "lake.jpg", "lake-again.jpg"); !again.Duplicate || again.ID != id {
+		t.Fatalf("second import of the same file: %+v", again)
 	}
-	if code, other := upload(c2, "beach.jpg", "beach.jpg"); code != 201 || other["id"] == nil {
-		t.Fatalf("second person's import: %d %v", code, other)
+	if other := upload(c2, "beach.jpg", "beach.jpg"); other.Duplicate || other.ID == "" {
+		t.Fatalf("second person's import: %+v", other)
 	}
 
 	// ---- the scan catch-up queues missing scans without errors ----
 	s.catchUpScans(ctx)
 
 	// ---- place names for cloud photos ----
-	city, country, err := s.reverseGeocode(ctx, c1, 43.2967, 17.0178)
-	if err != nil || country == "" {
-		t.Fatalf("reverse geocode: %q %q %v", city, country, err)
+	lib1, lib2 := s.immichLib(c1), s.immichLib(c2)
+	place, err := lib1.ReverseGeocode(ctx, 43.2967, 17.0178)
+	if err != nil || place.Country == "" {
+		t.Fatalf("reverse geocode: %+v %v", place, err)
 	}
 
 	// ---- search, one photo, records (walk + album names) ----
-	var found []immichAsset
+	var found []library.Asset
 	for deadline := time.Now().Add(3 * time.Minute); time.Now().Before(deadline); time.Sleep(3 * time.Second) {
-		found, _, err = s.searchAssets(ctx, c1, "/search/metadata", map[string]any{"filter": map[string]any{"trashedAt": map[string]any{"eq": nil}}, "size": 50, "withExif": true})
+		page, err := lib1.Search(ctx, library.Query{Limit: 50})
 		if err != nil {
 			t.Fatal(err)
 		}
+		found = page.Items
 		if containsAsset(found, id) {
 			break
 		}
@@ -171,36 +172,41 @@ func TestLiveImmich(t *testing.T) {
 	if !containsAsset(found, id) {
 		t.Fatalf("the imported photo isn't found by search: %d results", len(found))
 	}
-	a, err := s.asset(ctx, c1, id)
-	if err != nil || a.ID != id || a.OriginalMimeType != "image/jpeg" {
+	a, err := lib1.Asset(ctx, id)
+	if err != nil || a.ID != id || a.Mime != "image/jpeg" {
 		t.Fatalf("asset: %+v %v", a, err)
 	}
 	if out := s.photoOut(*a, true); out.ItemURL == "" || out.ThumbURL == "" || out.Title == "" {
 		t.Fatalf("photo for Core tools: %+v", out)
 	}
 	n := 0
-	if err := s.walkAssets(ctx, c1, map[string]any{"trashedAt": map[string]any{"eq": nil}}, true, 500, func(immichAsset) { n++ }); err != nil || n == 0 {
+	if err := walkAssets(ctx, lib1, library.Query{}, 500, func(library.Asset) { n++ }); err != nil || n == 0 {
 		t.Fatalf("records walk: %d %v", n, err)
 	}
-	if _, err := s.albumList(ctx, c1); err != nil {
+	if _, err := lib1.Albums(ctx); err != nil {
 		t.Fatalf("albums: %v", err)
 	}
 
 	// ---- permissions: the second person can't see or open the first one's photo ----
-	theirs, _, err := s.searchAssets(ctx, c2, "/search/metadata", map[string]any{"filter": map[string]any{"trashedAt": map[string]any{"eq": nil}}, "size": 200})
+	theirs, err := lib2.Search(ctx, library.Query{Limit: 200})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if containsAsset(theirs, id) {
+	if containsAsset(theirs.Items, id) {
 		t.Fatal("the second person's search shows the first person's photo")
 	}
-	if _, err := s.asset(ctx, c2, id); err != errPhotoNotFound {
+	if _, err := lib2.Asset(ctx, id); !errors.Is(err, library.ErrNotFound) {
 		t.Fatalf("second person opening the first one's photo: %v", err)
 	}
 	for _, path := range []string{"/original", "/thumbnail?size=preview", ""} {
-		if w := request(s, "GET", "/api/v1/immich/assets/"+id+path, nil, ck2); w.Code < 400 {
-			t.Fatalf("second person reached %s: %d", path, w.Code)
+		for _, base := range []string{"/api/v1/immich/assets/", "/api/v1/photos/assets/"} {
+			if w := request(s, "GET", base+id+path, nil, ck2); w.Code < 400 {
+				t.Fatalf("second person reached %s%s: %d", base, path, w.Code)
+			}
 		}
+	}
+	if w := request(s, "GET", "/api/v1/photos/assets/"+id+"/video", nil, ck2); w.Code < 400 {
+		t.Fatalf("second person reached the video: %d", w.Code)
 	}
 
 	// ---- media through the proxy, with byte ranges ----
@@ -246,7 +252,7 @@ func TestLiveImmich(t *testing.T) {
 	}
 }
 
-func containsAsset(list []immichAsset, id string) bool {
+func containsAsset(list []library.Asset, id string) bool {
 	for _, a := range list {
 		if a.ID == id {
 			return true

@@ -385,3 +385,10 @@ export function download(url: string) {
 }
 
 export function errMsg(e: unknown): string { return (e as Error)?.message || String(e) }
+
+/** Why a feature of the library can't be used now: it needs an add-on (with the reason), or it is down for a moment. */
+export function FeatureNote({ feature, what }: { feature: { status: string; reason?: string }; what: string }) {
+  if (feature.status === 'ok') return null
+  const text = feature.status === 'unavailable' ? `${what} is temporarily unavailable.` : feature.status === 'unsupported' ? `${what} isn’t part of this library.` : feature.reason || `${what} needs an add-on.`
+  return <div className="callout info feature-note" role="status"><Icon name="info" size={15} /><span>{text}</span></div>
+}

@@ -1,5 +1,5 @@
-// Minimal fetch wrapper for the JSON API, plus the Immich pass-through and the clouds.
-import type { CloudAccount, CloudItem, CloudItemsPage, CloudMarker, CloudProvider } from './types'
+// Minimal fetch wrapper for the JSON API, the library (Pocket's contract) and the clouds.
+import type { Album, AlbumChange, Asset, Bucket, CloudAccount, CloudItem, CloudItemsPage, CloudMarker, CloudProvider, Features, MapMarker, Memory, People, Person, PhotoPage, PhotoQuery, SharedLink, Stats } from './types'
 export class ApiError extends Error {
   status: number
   data: Record<string, unknown>
@@ -24,7 +24,7 @@ async function request<T>(method: string, url: string, body?: unknown, signal?: 
     let data: Record<string, unknown> = {}
     try {
       data = await res.json()
-      // Immich answers { message: string | string[] }, Photos { error }
+      // Photos answers { error }; an older proxy { message: string | string[] }
       const m = data.message
       msg = (data.error as string) || (Array.isArray(m) ? m.join(', ') : (m as string)) || msg
     } catch {}
@@ -45,16 +45,44 @@ export const api = {
 }
 
 export const V1 = '/api/v1'
-/** The person's own Immich, through Photos (it adds their key server-side). */
-export const IMMICH = V1 + '/immich'
+/** Pocket's library contract: the same routes and shapes whichever library is behind Photos. */
+export const PHOTOS = V1 + '/photos'
 
-export const immich = {
-  get: <T>(path: string, signal?: AbortSignal) => api.get<T>(IMMICH + path, signal),
-  post: <T>(path: string, body?: unknown, signal?: AbortSignal) => api.post<T>(IMMICH + path, body, signal),
-  put: <T>(path: string, body?: unknown) => api.put<T>(IMMICH + path, body),
-  patch: <T>(path: string, body?: unknown) => api.patch<T>(IMMICH + path, body),
-  del: <T>(path: string, body?: unknown) => api.del<T>(IMMICH + path, body),
+export const photos = {
+  features: (signal?: AbortSignal) => api.get<Features>(`${PHOTOS}/features`, signal),
+  timeline: (signal?: AbortSignal) => api.get<Bucket[]>(`${PHOTOS}/timeline`, signal),
+  search: (q: PhotoQuery, signal?: AbortSignal) => api.post<PhotoPage>(`${PHOTOS}/search`, q, signal),
+  stats: (signal?: AbortSignal) => api.get<Stats>(`${PHOTOS}/stats`, signal),
+  map: (signal?: AbortSignal) => api.get<MapMarker[]>(`${PHOTOS}/map`, signal),
+  memories: (signal?: AbortSignal) => api.get<Memory[]>(`${PHOTOS}/memories`, signal),
+  asset: (id: string, signal?: AbortSignal) => api.get<Asset>(`${PHOTOS}/assets/${id}`, signal),
+  update: (id: string, p: { favorite?: boolean; archived?: boolean; description?: string; rating?: number }) => api.patch<Asset>(`${PHOTOS}/assets/${id}`, p),
+  updateMany: (ids: string[], p: { favorite?: boolean; archived?: boolean }) => api.patch<void>(`${PHOTOS}/assets`, { ids, ...p }),
+  trash: (ids: string[], force = false) => api.post<void>(`${PHOTOS}/assets/trash`, { ids, force }),
+  restore: (ids: string[]) => api.post<void>(`${PHOTOS}/assets/restore`, { ids }),
+  setEdits: (id: string, edits: Edit[]) => api.put<void>(`${PHOTOS}/assets/${id}/edits`, { edits }),
+  clearEdits: (id: string) => api.del<void>(`${PHOTOS}/assets/${id}/edits`),
+  albums: (signal?: AbortSignal) => api.get<Album[]>(`${PHOTOS}/albums`, signal),
+  createAlbum: (name: string, ids: string[] = []) => api.post<Album>(`${PHOTOS}/albums`, { name, ids }),
+  renameAlbum: (id: string, name: string) => api.patch<Album>(`${PHOTOS}/albums/${id}`, { name }),
+  deleteAlbum: (id: string) => api.del<void>(`${PHOTOS}/albums/${id}`),
+  addToAlbum: (id: string, ids: string[]) => api.post<AlbumChange>(`${PHOTOS}/albums/${id}/assets`, { ids }),
+  removeFromAlbum: (id: string, ids: string[]) => api.del<AlbumChange>(`${PHOTOS}/albums/${id}/assets`, { ids }),
+  people: (page = 1, size = 100, signal?: AbortSignal) => api.get<People>(`${PHOTOS}/people` + qs({ page, size }), signal),
+  person: (id: string) => api.get<Person>(`${PHOTOS}/people/${id}`),
+  renamePerson: (id: string, name: string) => api.patch<Person>(`${PHOTOS}/people/${id}`, { name }),
+  links: (signal?: AbortSignal) => api.get<SharedLink[]>(`${PHOTOS}/shared-links`, signal),
+  createLink: (body: { album_id?: string; ids?: string[]; label?: string; password?: string; expires_at?: string; allow_download: boolean; show_metadata: boolean }) => api.post<SharedLink>(`${PHOTOS}/shared-links`, body),
+  deleteLink: (id: string) => api.del<void>(`${PHOTOS}/shared-links/${id}`),
+  /** A ZIP of the photos, as a Blob. */
+  download: async (ids: string[]) => {
+    const r = await fetch(`${PHOTOS}/download`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Pocket-Source': 'web' }, body: JSON.stringify({ ids }) })
+    if (!r.ok) throw new Error('The download could not be prepared')
+    return r.blob()
+  },
 }
+
+export type Edit = { op: 'crop'; x: number; y: number; width: number; height: number } | { op: 'rotate'; angle: number } | { op: 'mirror'; axis: 'horizontal' | 'vertical' }
 
 export const qs = (o: Record<string, string | number | boolean | undefined | null>) => {
   const p = new URLSearchParams()

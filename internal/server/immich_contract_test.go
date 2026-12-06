@@ -6,6 +6,8 @@ package server
 // reads the answers. scripts/immich-live re-records them against a live Immich.
 
 import (
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
+	"errors"
 	"context"
 	"encoding/json"
 	"net/http"
@@ -190,43 +192,41 @@ func TestPocketReadsRecordedImmich(t *testing.T) {
 	_, ck, c := connected(t, s, "anna@example.com")
 	ids := fake.Set.IDs
 
+	lib := s.immichLib(c)
 	// search (gallery, Core tools, records, Attach, Photo Lab) and one photo
-	assets, next, err := s.searchAssets(ctx, c, "/search/metadata", callNamed(t, "search-metadata-timeline").Body.(map[string]any))
-	if err != nil || len(assets) == 0 {
-		t.Fatalf("search: %d %v", len(assets), err)
+	page, err := lib.Search(ctx, library.Query{})
+	if err != nil || len(page.Items) == 0 {
+		t.Fatalf("search: %+v %v", page, err)
 	}
-	_ = next
-	a, err := s.asset(ctx, c, ids["asset1"])
-	if err != nil || a.ID != ids["asset1"] || a.OriginalMimeType == "" || a.ExifInfo == nil || a.ExifInfo.Description == "" {
+	a, err := lib.Asset(ctx, ids["asset1"])
+	if err != nil || a.ID != ids["asset1"] || a.Mime == "" || a.Description == "" || a.Place == nil || a.TakenAt == "" {
 		t.Fatalf("asset: %+v %v", a, err)
 	}
 	if out := s.photoOut(*a, true); out.Place == "" || out.TakenAt == "" || out.ItemURL == "" || out.Latitude == nil {
 		t.Fatalf("photo for Core tools: %+v", out)
 	}
 	// records: albums and the walk
-	albums, err := s.albumList(ctx, c)
-	if err != nil || len(albums) == 0 || albums[0].Name == "" || albums[0].AssetCount == 0 {
+	albums, err := lib.Albums(ctx)
+	if err != nil || len(albums) == 0 || albums[0].Name == "" || albums[0].Count == 0 {
 		t.Fatalf("albums: %+v %v", albums, err)
 	}
 	n := 0
-	if err := s.walkAssets(ctx, c, map[string]any{"trashedAt": map[string]any{"eq": nil}}, false, 10, func(immichAsset) { n++ }); err != nil || n == 0 {
+	if err := walkAssets(ctx, lib, library.Query{}, 10, func(library.Asset) { n++ }); err != nil || n == 0 {
 		t.Fatalf("records walk: %d %v", n, err)
 	}
 	// place names for cloud photos
-	if city, country, err := s.reverseGeocode(ctx, c, 43.2967, 17.0178); err != nil || city == "" || country == "" {
-		t.Fatalf("reverse geocode: %q %q %v", city, country, err)
+	if p, err := lib.ReverseGeocode(ctx, 43.2967, 17.0178); err != nil || p.City == "" || p.Country == "" {
+		t.Fatalf("reverse geocode: %+v %v", p, err)
 	}
 	// On this day (Pocket Hub / Day widget)
 	today, _ := time.Parse("2006-01-02", ids["today"])
-	if wd, err := s.onThisDay(ctx, c, today); err != nil || wd == nil || wd.Line == "" {
+	if wd, err := s.onThisDay(ctx, lib, today); err != nil || wd == nil || wd.Line == "" {
 		t.Fatalf("on this day: %+v %v", wd, err)
 	}
 	// an import
-	res, err := s.uploadToImmich(ctx, c, "x.jpg", strings.NewReader("jpeg"), time.Now(), time.Now())
-	if err != nil || res.StatusCode != 201 {
-		t.Fatalf("upload: %v %v", res, err)
+	if up, err := lib.Upload(ctx, library.Upload{Name: "x.jpg", Body: strings.NewReader("jpeg"), Taken: time.Now()}); err != nil || up.ID == "" || up.Duplicate {
+		t.Fatalf("upload: %+v %v", up, err)
 	}
-	res.Body.Close()
 
 	// media through the proxy: a byte range comes back as one
 	r := httptest.NewRequest("GET", "/api/v1/immich/assets/"+ids["asset1"]+"/original", nil)
@@ -249,7 +249,7 @@ func TestPocketReadsRecordedImmich(t *testing.T) {
 	// another person's photo: Immich refuses, Pocket says not found
 	deny := fake.Set.Get("deny-asset-other-person")
 	fake.Handle("GET /assets/{id}", func(w http.ResponseWriter, _ *http.Request) { immichcontract.Replay(w, deny) })
-	if _, err := s.asset(ctx, c, ids["asset1"]); err != errPhotoNotFound {
+	if _, err := lib.Asset(ctx, ids["asset1"]); !errors.Is(err, library.ErrNotFound) {
 		t.Fatalf("someone else's photo: %v", err)
 	}
 }

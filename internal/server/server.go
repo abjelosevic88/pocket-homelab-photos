@@ -7,6 +7,7 @@ import (
 	"fmt"
 	core "github.com/abjelosevic88/pocket-homelab-core/sdk"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/config"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/store"
 	"github.com/go-chi/chi/v5"
 	"github.com/go-chi/chi/v5/middleware"
@@ -47,19 +48,29 @@ type Server struct {
 	adoptTried      map[int64]time.Time
 
 	bundled bundledState // the Immich that comes with Pocket Photos
+	ids     *store.IDs   // Pocket's public IDs ↔ each library store's (internal/library)
+	// openLibrary replaces how a person's library is opened (tests: another driver).
+	openLibrary func(context.Context, *store.User) (library.Library, error)
+	reregister  chan struct{} // tells Pocket Core the manifest again now (the driver changed)
 	widgets widgetCache  // "On this day" per person, kept a few minutes (capabilities.go)
 }
 
 func New(cfg *config.Config, st *store.Store, log *slog.Logger, web fs.FS) *Server {
-	return &Server{cfg: cfg, store: st, log: log, webFS: web, started: time.Now(), bg: context.Background(), thumbSlots: make(chan struct{}, 4), http: &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 45 * time.Second, IdleConnTimeout: 90 * time.Second, MaxIdleConns: 100, MaxIdleConnsPerHost: 16}, Timeout: 30 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}, core: core.New(cfg.CoreURL, core.Options{DB: st.DB, TokenFile: cfg.DataDir + "/core.token", UserAgent: "PocketPhotos/" + Version})}
+	return &Server{cfg: cfg, store: st, log: log, webFS: web, started: time.Now(), bg: context.Background(), thumbSlots: make(chan struct{}, 4), reregister: make(chan struct{}, 1), http: &http.Client{Transport: &http.Transport{Proxy: http.ProxyFromEnvironment, DialContext: (&net.Dialer{Timeout: 10 * time.Second, KeepAlive: 30 * time.Second}).DialContext, TLSHandshakeTimeout: 10 * time.Second, ResponseHeaderTimeout: 45 * time.Second, IdleConnTimeout: 90 * time.Second, MaxIdleConns: 100, MaxIdleConnsPerHost: 16}, Timeout: 30 * time.Minute, CheckRedirect: func(r *http.Request, via []*http.Request) error { return http.ErrUseLastResponse }}, core: core.New(cfg.CoreURL, core.Options{DB: st.DB, TokenFile: cfg.DataDir + "/core.token", UserAgent: "PocketPhotos/" + Version})}
 }
 func (s *Server) Bootstrap(ctx context.Context) error {
 	if err := s.loadSecretKey(); err != nil {
 		return err
 	}
+	ids, err := s.store.IDs(ctx)
+	if err != nil {
+		return err
+	}
+	s.ids = ids
 	if err := s.core.Start(ctx); err != nil {
 		return err
 	}
+	s.log.Info("library", "driver", s.driver(), "mapped_ids", ids.Len())
 	n, err := s.store.CountUsers(ctx)
 	if err != nil {
 		return err
@@ -103,12 +114,31 @@ func (s *Server) Bootstrap(ctx context.Context) error {
 
 // manifest is what Photos tells Pocket Core about itself.
 func (s *Server) manifest() core.Manifest {
-	m := core.Manifest{Slug: "photos", Name: "Pocket Photos", Description: "Your photo library across Immich, Pocket Files and Pocket Documents", Icon: "/favicon.svg", Category: "Media", Version: Version, URL: s.cfg.CoreAppURL, PublicURL: s.cfg.BaseURL, HealthPath: "/healthz", EnvPrefix: "PHOTOS", Offers: append(append([]core.Offer(nil), linkOffers...), recordsContract.Offer()), Capabilities: capabilities, Entities: entities, Services: []core.ServiceUse{{Type: "immich", Reason: "Your photo library, albums, search and memories"}, {Type: "nextcloud", Reason: "Index the photos in your Nextcloud, see them on the map and import the ones you pick"}}, Uses: []core.Use{{App: "files", Scopes: []string{"files:read"}, Reason: "Browse photos in your files and copy selected originals into your photo library"}, {App: "documents", Scopes: []string{"documents:read"}, Reason: "Find image documents and copy selected originals into your photo library"}}}
+	m := core.Manifest{Slug: "photos", Name: "Pocket Photos", Description: "Your photo library across Immich, Pocket Files and Pocket Documents", Icon: "/favicon.svg", Category: "Media", Version: Version, URL: s.cfg.CoreAppURL, PublicURL: s.cfg.BaseURL, HealthPath: "/healthz", EnvPrefix: "PHOTOS", Offers: append(append([]core.Offer(nil), linkOffers...), recordsContract.Offer()), Capabilities: capabilities, Entities: entities, Services: s.services(), Uses: []core.Use{{App: "files", Scopes: []string{"files:read"}, Reason: "Browse photos in your files and copy selected originals into your photo library"}, {App: "documents", Scopes: []string{"documents:read"}, Reason: "Find image documents and copy selected originals into your photo library"}}}
 	if s.cfg.BaseURL != "" {
 		m.OIDC = &core.OIDCRequest{RedirectURIs: []string{s.cfg.BaseURL + "/api/v1/auth/oidc/callback"}}
 	}
 	return m
 }
+// services are the third-party services Pocket Core asks each person for:
+// Immich only while the library is in Immich (LIBRARY_DRIVER), so Core starts
+// or stops asking for Immich keys when the driver changes.
+func (s *Server) services() []core.ServiceUse {
+	out := []core.ServiceUse{}
+	if library.IsImmich(s.driver()) {
+		out = append(out, core.ServiceUse{Type: "immich", Reason: "Your photo library, albums, search and memories"})
+	}
+	return append(out, core.ServiceUse{Type: "nextcloud", Reason: "Index the photos in your Nextcloud, see them on the map and import the ones you pick"})
+}
+
+// driverChanged has Pocket Core read the manifest again at once (the services it asks for follow the driver).
+func (s *Server) driverChanged() {
+	select {
+	case s.reregister <- struct{}{}:
+	default:
+	}
+}
+
 func (s *Server) coreLoop(ctx context.Context) {
 	for {
 		m := s.manifest()
@@ -120,6 +150,7 @@ func (s *Server) coreLoop(ctx context.Context) {
 		select {
 		case <-ctx.Done():
 			return
+		case <-s.reregister:
 		case <-time.After(wait):
 		}
 	}
@@ -182,6 +213,7 @@ func (s *Server) Router() http.Handler {
 			r.Delete("/clouds/{id}", s.handleDeleteCloud)
 			r.Post("/clouds/{id}/scan", s.handleScanCloud)
 			r.Handle("/immich/*", http.HandlerFunc(s.handleImmich))
+			s.photosRoutes(r)
 			r.Get("/photos", s.handlePhotosList)
 			r.Get("/photos/{id}", s.handlePhotoGet)
 			r.Get("/photos/{id}/picture", s.handlePhotoPicture)

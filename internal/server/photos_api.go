@@ -1,9 +1,6 @@
 package server
 
 import (
-	"bytes"
-	"context"
-	"encoding/json"
 	"errors"
 	"io"
 	"net/http"
@@ -11,6 +8,7 @@ import (
 	"strconv"
 	"strings"
 
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -20,35 +18,6 @@ import (
 // with a link that opens it here and its thumbnail.
 
 var assetIDRe = regexp.MustCompile(`^[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}$`)
-
-type immichAsset struct {
-	ID               string `json:"id"`
-	Type             string `json:"type"`
-	OriginalFileName string `json:"originalFileName"`
-	OriginalMimeType string `json:"originalMimeType"`
-	LocalDateTime    string `json:"localDateTime"`
-	FileCreatedAt    string `json:"fileCreatedAt"`
-	IsFavorite       bool   `json:"isFavorite"`
-	IsTrashed        bool   `json:"isTrashed"`
-	Width            int    `json:"width"`
-	Height           int    `json:"height"`
-	ExifInfo         *struct {
-		City            string   `json:"city"`
-		State           string   `json:"state"`
-		Country         string   `json:"country"`
-		Make            string   `json:"make"`
-		Model           string   `json:"model"`
-		Description     string   `json:"description"`
-		FileSizeInByte  int64    `json:"fileSizeInByte"`
-		ExifImageWidth  int      `json:"exifImageWidth"`
-		ExifImageHeight int      `json:"exifImageHeight"`
-		Latitude        *float64 `json:"latitude"`
-		Longitude       *float64 `json:"longitude"`
-	} `json:"exifInfo"`
-	People []struct {
-		Name string `json:"name"`
-	} `json:"people"`
-}
 
 type photoOut struct {
 	ID          string   `json:"id"`
@@ -69,27 +38,24 @@ type photoOut struct {
 	ThumbURL    string   `json:"thumb_url,omitempty"`
 }
 
-func (s *Server) photoOut(a immichAsset, full bool) photoOut {
-	o := photoOut{ID: a.ID, Title: a.OriginalFileName, Kind: strings.ToLower(a.Type), TakenAt: a.LocalDateTime, Width: a.Width, Height: a.Height, Favorite: a.IsFavorite}
+func (s *Server) photoOut(a library.Asset, full bool) photoOut {
+	o := photoOut{ID: a.ID, Title: a.Name, Kind: a.Kind, TakenAt: a.TakenAt, Width: a.Width, Height: a.Height, Favorite: a.Favorite}
 	if o.TakenAt == "" {
-		o.TakenAt = a.FileCreatedAt
+		o.TakenAt = a.Taken
 	}
 	if o.Kind == "" {
 		o.Kind = "image"
 	}
-	if x := a.ExifInfo; x != nil {
-		if o.Width == 0 {
-			o.Width, o.Height = x.ExifImageWidth, x.ExifImageHeight
-		}
-		o.Place = strings.Trim(x.City+", "+x.Country, ", ")
+	if p := a.Place; p != nil {
+		o.Place = strings.Trim(p.City+", "+p.Country, ", ")
 		if full {
-			o.Camera = strings.TrimSpace(x.Make + " " + x.Model)
-			o.Description = x.Description
-			o.Latitude, o.Longitude = x.Latitude, x.Longitude
+			o.Latitude, o.Longitude = p.Lat, p.Lon
 		}
 	}
 	if full {
-		o.Mime = a.OriginalMimeType
+		o.Description = a.Description
+		o.Camera = photoCamera(a)
+		o.Mime = a.Mime
 		for _, p := range a.People {
 			if p.Name != "" {
 				o.People = append(o.People, p.Name)
@@ -97,8 +63,8 @@ func (s *Server) photoOut(a immichAsset, full bool) photoOut {
 		}
 	}
 	if base := strings.TrimRight(s.cfg.BaseURL, "/"); base != "" && assetIDRe.MatchString(a.ID) {
-		o.ItemURL = base + "/?photo=" + a.ID
-		o.ThumbURL = base + "/api/v1/immich/assets/" + a.ID + "/thumbnail?size=thumbnail"
+		o.ItemURL = base + photoURL(a.ID)
+		o.ThumbURL = base + photoThumb(a.ID)
 	}
 	return o
 }
@@ -106,9 +72,8 @@ func (s *Server) photoOut(a immichAsset, full bool) photoOut {
 // GET /photos?q=&limit=&favorites=&type=: the library newest first, or the best
 // matches for a description ("beach at sunset") when q is set.
 func (s *Server) handlePhotosList(w http.ResponseWriter, r *http.Request) {
-	c, e := s.connection(r.Context(), userFrom(r.Context()))
-	if e != nil {
-		writeJSON(w, 409, map[string]string{"error": e.Error(), "code": "connection_unavailable"})
+	l := s.lib(w, r)
+	if l == nil {
 		return
 	}
 	q := r.URL.Query()
@@ -116,62 +81,33 @@ func (s *Server) handlePhotosList(w http.ResponseWriter, r *http.Request) {
 	if n, err := strconv.Atoi(q.Get("limit")); err == nil && n > 0 {
 		size = min(n, 100)
 	}
-	filter := map[string]any{"trashedAt": map[string]any{"eq": nil}}
+	in := library.Query{Limit: size, Kind: "image"}
 	switch strings.ToLower(q.Get("type")) {
-	case "", "image", "photo", "photos":
-		filter["type"] = map[string]any{"eq": "IMAGE"}
 	case "video", "videos":
-		filter["type"] = map[string]any{"eq": "VIDEO"}
+		in.Kind = "video"
+	case "", "image", "photo", "photos":
+	default:
+		in.Kind = ""
 	}
 	if v := strings.ToLower(q.Get("favorites")); v == "1" || v == "true" || v == "yes" {
-		filter["isFavorite"] = map[string]any{"eq": true}
+		t := true
+		in.Favorite = &t
 	}
-	body := map[string]any{"filter": filter, "size": size, "withExif": true}
-	path := "/search/metadata"
 	if text := strings.TrimSpace(q.Get("q")); text != "" {
-		path = "/search/smart"
-		body["query"] = text
-	} else {
-		filter["visibility"] = map[string]any{"eq": "timeline"}
-		body["orderBy"] = map[string]string{"field": "fileCreatedAt", "direction": "desc"}
+		in.Text, in.Match = text, "smart"
 	}
-	assets, _, e := s.searchAssets(r.Context(), c, path, body)
+	page, e := l.Search(r.Context(), in)
 	if e != nil {
 		writeErr(w, 502, e.Error())
 		return
 	}
-	items := make([]photoOut, 0, len(assets))
-	for _, a := range assets {
+	items := make([]photoOut, 0, len(page.Items))
+	for _, a := range page.Items {
 		if len(items) < size {
 			items = append(items, s.photoOut(a, false))
 		}
 	}
 	writeJSON(w, 200, map[string]any{"items": items})
-}
-
-// searchAssets asks the person's Immich for photos (path is /search/metadata
-// or /search/smart, body as Immich takes it) and returns the page and the
-// cursor of the next one ("" at the end). An error is in words for the person.
-func (s *Server) searchAssets(ctx context.Context, c *connection, path string, body map[string]any) ([]immichAsset, string, error) {
-	raw, _ := json.Marshal(body)
-	res, e := s.upstream(ctx, c, http.MethodPost, path, bytes.NewReader(raw), http.Header{"Content-Type": {"application/json"}, "Accept": {"application/json"}})
-	if e != nil {
-		return nil, "", errors.New("Immich request failed; check the server connection")
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return nil, "", errors.New("Immich could not search your photos (" + res.Status + ")")
-	}
-	var out struct {
-		Assets struct {
-			Items      []immichAsset `json:"items"`
-			NextCursor string        `json:"nextCursor"`
-		} `json:"assets"`
-	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 16<<20)).Decode(&out); err != nil {
-		return nil, "", errors.New("Immich sent an answer that could not be read")
-	}
-	return out.Assets.Items, out.Assets.NextCursor, nil
 }
 
 // GET /photos/{id}: one photo's details (when and where it was taken, the
@@ -182,14 +118,13 @@ func (s *Server) handlePhotoGet(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "not a photo id")
 		return
 	}
-	c, e := s.connection(r.Context(), userFrom(r.Context()))
-	if e != nil {
-		writeJSON(w, 409, map[string]string{"error": e.Error(), "code": "connection_unavailable"})
+	l := s.lib(w, r)
+	if l == nil {
 		return
 	}
-	a, e := s.asset(r.Context(), c, id)
-	if errors.Is(e, errPhotoNotFound) {
-		writeErr(w, 404, e.Error())
+	a, e := l.Asset(r.Context(), id)
+	if errors.Is(e, library.ErrNotFound) {
+		writeErr(w, 404, "photo not found")
 		return
 	}
 	if e != nil {
@@ -199,57 +134,29 @@ func (s *Server) handlePhotoGet(w http.ResponseWriter, r *http.Request) {
 	writeJSON(w, 200, map[string]any{"photo": s.photoOut(*a, true)})
 }
 
-var errPhotoNotFound = errors.New("photo not found")
-
-// asset reads one photo's details from the person's Immich. An error is in
-// words for the person; errPhotoNotFound when it is not in their library.
-func (s *Server) asset(ctx context.Context, c *connection, id string) (*immichAsset, error) {
-	res, e := s.upstream(ctx, c, http.MethodGet, "/assets/"+id, nil, http.Header{"Accept": {"application/json"}})
-	if e != nil {
-		return nil, errors.New("Immich request failed; check the server connection")
-	}
-	defer res.Body.Close()
-	if res.StatusCode == 404 || res.StatusCode == 400 {
-		return nil, errPhotoNotFound
-	}
-	if res.StatusCode != 200 {
-		return nil, errors.New("Immich could not open the photo (" + res.Status + ")")
-	}
-	var a immichAsset
-	if err := json.NewDecoder(io.LimitReader(res.Body, 4<<20)).Decode(&a); err != nil {
-		return nil, errors.New("Immich sent an answer that could not be read")
-	}
-	return &a, nil
-}
-
-// GET /photos/{id}/picture: the photo itself at screen size (Immich's preview
-// JPEG, about 1440 px), for an AI agent to look at through Pocket Core.
+// GET /photos/{id}/picture: the photo itself at screen size (the preview JPEG,
+// about 1440 px), for an AI agent to look at through Pocket Core.
 func (s *Server) handlePhotoPicture(w http.ResponseWriter, r *http.Request) {
 	id := chi.URLParam(r, "id")
 	if !assetIDRe.MatchString(id) {
 		writeErr(w, 400, "not a photo id")
 		return
 	}
-	c, e := s.connection(r.Context(), userFrom(r.Context()))
-	if e != nil {
-		writeJSON(w, 409, map[string]string{"error": e.Error(), "code": "connection_unavailable"})
+	l := s.lib(w, r)
+	if l == nil {
 		return
 	}
-	res, e := s.upstream(r.Context(), c, http.MethodGet, "/assets/"+id+"/thumbnail?size=preview", nil, http.Header{})
-	if e != nil {
-		writeErr(w, 502, "Immich request failed; check the server connection")
-		return
-	}
-	defer res.Body.Close()
-	if res.StatusCode == 404 || res.StatusCode == 400 {
+	m, e := l.Media(r.Context(), id, library.MediaPreview, library.MediaOptions{Edited: true})
+	if errors.Is(e, library.ErrNotFound) {
 		writeErr(w, 404, "photo not found")
 		return
 	}
-	if res.StatusCode != 200 {
-		writeErr(w, 502, "Immich could not give the picture ("+res.Status+")")
+	if e != nil {
+		writeErr(w, 502, e.Error())
 		return
 	}
-	ct := res.Header.Get("Content-Type")
+	defer m.Body.Close()
+	ct := m.Header.Get("Content-Type")
 	if !strings.HasPrefix(ct, "image/") {
 		ct = "image/jpeg"
 	}
@@ -258,5 +165,5 @@ func (s *Server) handlePhotoPicture(w http.ResponseWriter, r *http.Request) {
 	w.Header().Set("Cache-Control", "private, no-store")
 	w.Header().Set("X-Content-Type-Options", "nosniff")
 	w.Header().Set("Content-Security-Policy", "sandbox; default-src 'none'")
-	_, _ = io.Copy(w, io.LimitReader(res.Body, 20<<20))
+	_, _ = io.Copy(w, io.LimitReader(m.Body, 20<<20))
 }

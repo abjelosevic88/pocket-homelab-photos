@@ -1,7 +1,7 @@
 import React, { createContext, useCallback, useContext, useEffect, useMemo, useRef, useState } from 'react'
-import { api, clouds as cloudApi, immich, V1 } from './api'
+import { api, clouds as cloudApi, photos, V1 } from './api'
 import type { Grouping } from './photos'
-import type { Album, AuthStatus, CloudAccount, Connection, Stats, User } from './types'
+import type { Album, AuthStatus, CloudAccount, Connection, Feature, FeatureName, Features, Stats, User } from './types'
 
 export type ThemeMode = 'system' | 'light' | 'dark'
 export type Density = 'comfortable' | 'compact'
@@ -14,6 +14,10 @@ interface AppState {
   connectionError: string
   stats: Stats | null
   albums: Album[]
+  /** What the library can do for this person now; null until known. */
+  features: Features | null
+  /** One feature: ok, needs an add-on (with why), temporarily unavailable, or not in this library. */
+  feature: (name: FeatureName) => Feature
   /** Bumps whenever the library changed: pages reload on it. */
   version: number
   bump: () => void
@@ -59,6 +63,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   const connectionGeneration = useRef(0)
   const [stats, setStats] = useState<Stats | null>(null)
   const [albums, setAlbums] = useState<Album[]>([])
+  const [features, setFeatures] = useState<Features | null>(null)
   const [version, setVersion] = useState(0)
   const [clouds, setClouds] = useState<CloudAccount[] | null>(null)
   const [themeMode, setThemeModeRaw] = useState<ThemeMode>(storedThemeMode)
@@ -99,7 +104,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [])
   const reloadAlbums = useCallback(async () => {
     const generation = connectionGeneration.current
-    const next = await immich.get<Album[]>('/albums').catch(() => [] as Album[])
+    const next = await photos.albums().catch(() => [] as Album[])
     if (generation === connectionGeneration.current) setAlbums(next)
   }, [])
 
@@ -143,7 +148,7 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
     if (!connection?.connected) { setStats(null); setAlbums([]); return }
     let cancelled = false
     const generation = connectionGeneration.current
-    immich.get<Stats>('/assets/statistics').then(next => {
+    photos.stats().then(next => {
       if (!cancelled && generation === connectionGeneration.current) setStats(next)
     }).catch(() => {})
     reloadAlbums()
@@ -151,6 +156,19 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [connection, version, reloadAlbums])
 
   const bump = useCallback(() => setVersion(v => v + 1), [])
+
+  // Library features follow the connection (and are checked again with it, every 15 s while visible).
+  useEffect(() => {
+    if (!connection) { setFeatures(null); return }
+    const c = new AbortController()
+    photos.features(c.signal).then(next => setFeatures(old => JSON.stringify(old) === JSON.stringify(next) ? old : next)).catch(() => {})
+    return () => c.abort()
+  }, [connection])
+  const feature = useCallback((name: FeatureName): Feature => {
+    // Until it is known, a feature counts as there: nothing flickers away on load.
+    if (!features) return { status: 'ok' }
+    return features.features[name] || { status: 'unsupported' }
+  }, [features])
 
   // Clouds: loaded once signed in, then every 3 seconds while one of them is scanning.
   const reloadClouds = useCallback(async () => {
@@ -166,8 +184,8 @@ export function AppProvider({ children }: { children: React.ReactNode }) {
   }, [scanning, reloadClouds])
 
   const value = useMemo<AppState>(() => ({
-    status, user, connection, connectionError, stats, albums, version, bump, themeMode, theme, setThemeMode, density, setDensity,
+    status, user, connection, connectionError, stats, albums, features, feature, version, bump, themeMode, theme, setThemeMode, density, setDensity,
     grouping, setGrouping, refresh, checkConnection, reloadAlbums, setUser, clouds, reloadClouds,
-  }), [status, user, connection, connectionError, stats, albums, version, bump, themeMode, theme, setThemeMode, density, setDensity, grouping, setGrouping, refresh, checkConnection, reloadAlbums, clouds, reloadClouds])
+  }), [status, user, connection, connectionError, stats, albums, features, feature, version, bump, themeMode, theme, setThemeMode, density, setDensity, grouping, setGrouping, refresh, checkConnection, reloadAlbums, clouds, reloadClouds])
   return <Ctx.Provider value={value}>{children}</Ctx.Provider>
 }

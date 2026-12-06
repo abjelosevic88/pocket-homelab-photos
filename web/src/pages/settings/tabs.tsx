@@ -72,7 +72,7 @@ export function LibraryTab() {
     try { await api.del(`${V1}/connection`); await checkConnection(); toast('Direct connection removed. Pocket Core is used when it has one for you.') } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
   const c = connection
-  const quota = c?.user?.quotaSizeInBytes || 0
+  const quota = c?.user?.quota_bytes || 0
   return (
     <div className="stack loose">
       <Section title="Immich" sub="Originals, albums, faces, search and sharing all live in your Immich account. Photos never keeps copies."
@@ -92,7 +92,7 @@ export function LibraryTab() {
               <div className="set-stat"><Icon name="video" size={16} /><span className="set-stat-n tnum">{stats.videos.toLocaleString()}</span><span className="set-stat-l">Videos</span></div>
               <div className="set-stat"><Icon name="album" size={16} /><span className="set-stat-n tnum">{albums.length}</span><span className="set-stat-l">Albums</span></div>
             </div>}
-            {quota > 0 && <div className="stack tight"><div className="row small"><span className="grow">Storage</span><span className="muted">{bytes(c.user?.quotaUsageInBytes || 0)} of {bytes(quota)}</span></div><div className="bar"><span className="fill" style={{ width: Math.max(2, Math.round(((c.user?.quotaUsageInBytes || 0) / quota) * 100)) + '%' }} /></div></div>}
+            {quota > 0 && <div className="stack tight"><div className="row small"><span className="grow">Storage</span><span className="muted">{bytes(c.user?.used_bytes || 0)} of {bytes(quota)}</span></div><div className="bar"><span className="fill" style={{ width: Math.max(2, Math.round(((c.user?.used_bytes || 0) / quota) * 100)) + '%' }} /></div></div>}
             {c.via === 'bundled' && <div className="stack tight">
               <p className="muted small">Photos you upload are kept in the <code>photos</code> folder next to Pocket Photos' <code>docker-compose.yml</code> (or <code>PHOTOS_FOLDER</code>).</p>
               {c.immich_login && <p className="muted small">Immich's own phone app (publish Immich's port in the compose file first): sign in as <code>{c.immich_login.email}</code>, password {shown === 'mine' ? <code>{c.immich_login.password}</code> : <button type="button" className="link-btn" onClick={() => setShown('mine')}>show</button>}</p>}
@@ -295,11 +295,12 @@ export function AccountTab() {
 }
 
 export function AboutTab() {
-  const { status, stats, connection } = useApp()
+  const { status, stats, connection, features } = useApp()
   const rows: [string, React.ReactNode][] = [
     ['Version', <code key="v">{status?.version || 'dev'}</code>],
     ['Sign-in', status?.auth_mode || ''],
     ['Library', connection?.connected ? `Immich (${connection.via === 'core' ? 'through Pocket Core' : connection.via === 'bundled' ? 'included' : 'direct'})` : 'not connected'],
+    ['Library driver', <code key="d">{features?.driver || connection?.driver || '—'}</code>],
     ['In your library', stats ? `${plural(stats.images, 'photo')}, ${plural(stats.videos, 'video')}` : '—'],
   ]
   return (

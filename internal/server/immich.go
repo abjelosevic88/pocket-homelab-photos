@@ -6,6 +6,7 @@ import (
 	"database/sql"
 	"encoding/json"
 	"errors"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/store"
 	"github.com/go-chi/chi/v5"
 	"io"
@@ -85,45 +86,25 @@ func (s *Server) connection(ctx context.Context, u *store.User) (*connection, er
 	return nil, errNotConnected
 }
 func (s *Server) upstream(ctx context.Context, c *connection, method, path string, body io.Reader, headers http.Header) (*http.Response, error) {
-	req, e := http.NewRequestWithContext(ctx, method, c.Base+path, body)
-	if e != nil {
-		return nil, e
-	}
-	for _, k := range []string{"Content-Type", "Range", "If-Range", "Accept"} {
-		if v := headers.Get(k); v != "" {
-			req.Header.Set(k, v)
-		}
-	}
-	if c.Kind == "session" {
-		req.Header.Set("Authorization", "Bearer "+c.Secret)
-	} else {
-		req.Header.Set("x-api-key", c.Secret)
-	}
-	return s.http.Do(req)
+	return s.immichLib(c).Do(ctx, method, path, body, headers)
 }
 func (s *Server) handleConnection(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r.Context())
 	c, e := s.connection(r.Context(), u)
 	if e != nil {
-		writeJSON(w, 200, map[string]any{"connected": false, "message": e.Error(), "server_configured": s.cfg.ImmichURL != "", "public_url": s.cfg.ImmichPublicURL, "core": s.core.Configured(), "bundled": s.bundledOn()})
+		writeJSON(w, 200, map[string]any{"connected": false, "message": e.Error(), "server_configured": s.cfg.ImmichURL != "", "public_url": s.cfg.ImmichPublicURL, "core": s.core.Configured(), "bundled": s.bundledOn(), "driver": s.driver()})
 		return
 	}
-	res, e := s.upstream(r.Context(), c, "GET", "/users/me", nil, nil)
+	user, e := s.immichLib(c).Me(r.Context())
 	if e != nil {
-		writeJSON(w, 200, map[string]any{"connected": false, "message": "Immich is unreachable", "server_configured": s.cfg.ImmichURL != ""})
+		msg := "Immich is unreachable"
+		if errors.Is(e, library.ErrUnavailable) && strings.Contains(e.Error(), "rejected") {
+			msg = "Immich rejected this connection. Check your credentials and user.read permission."
+		}
+		writeJSON(w, 200, map[string]any{"connected": false, "message": msg, "server_configured": s.cfg.ImmichURL != "", "driver": s.driver()})
 		return
 	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		writeJSON(w, 200, map[string]any{"connected": false, "message": "Immich rejected this connection. Check your credentials and user.read permission.", "server_configured": s.cfg.ImmichURL != ""})
-		return
-	}
-	var user any
-	if e = json.NewDecoder(io.LimitReader(res.Body, 1<<20)).Decode(&user); e != nil {
-		writeErr(w, 502, "invalid Immich response")
-		return
-	}
-	out := map[string]any{"connected": true, "user": user, "via": c.Via, "public_url": c.Public, "server_configured": s.cfg.ImmichURL != "", "core": s.core.Configured(), "bundled": s.bundledOn()}
+	out := map[string]any{"connected": true, "user": user, "via": c.Via, "public_url": c.Public, "server_configured": s.cfg.ImmichURL != "", "core": s.core.Configured(), "bundled": s.bundledOn(), "driver": s.driver()}
 	if compat := s.immichCompat(r.Context(), c); compat != nil {
 		out["immich"] = compat // the version check behind the "hasn't been tested" banner
 	}
@@ -245,8 +226,18 @@ func allowedImmich(method, path string) bool {
 	}
 	return false
 }
+// handleImmich is the legacy /api/v1/immich/* alias, kept for apps that
+// haven't moved to /api/v1/photos yet and for addresses stored before
+// (thumbnail URLs in Search, Day and Core). On an Immich install it passes the
+// 16 route groups through, with Pocket's IDs translated to Immich's (path and
+// request); on any other driver only a photo's thumbnail and original are
+// served (what stored URLs point at), and everything else is gone (410).
 func (s *Server) handleImmich(w http.ResponseWriter, r *http.Request) {
 	path := "/" + chi.URLParam(r, "*")
+	if !library.IsImmich(s.driver()) || s.openLibrary != nil {
+		s.legacyOnLibrary(w, r, path)
+		return
+	}
 	if !allowedImmich(r.Method, path) {
 		writeErr(w, 404, "unsupported photo operation")
 		return
@@ -255,6 +246,12 @@ func (s *Server) handleImmich(w http.ResponseWriter, r *http.Request) {
 	if e != nil {
 		writeJSON(w, 409, map[string]string{"error": e.Error(), "code": "connection_unavailable"})
 		return
+	}
+	lib := s.immichLib(c)
+	ids := s.legacyIDs(lib)
+	mapped := s.ids != nil && s.ids.Len() > 0
+	if mapped {
+		path = ids.path(path)
 	}
 	q := r.URL.Query()
 	for _, key := range []string{"key", "slug", "token", "apiKey"} {
@@ -268,7 +265,16 @@ func (s *Server) handleImmich(w http.ResponseWriter, r *http.Request) {
 		limit = 20 << 30
 	}
 	r.Body = http.MaxBytesReader(w, r.Body, limit)
-	res, e := s.upstream(r.Context(), c, r.Method, path, r.Body, r.Header)
+	var body io.Reader = r.Body
+	if mapped && limit == 2<<20 && strings.HasPrefix(r.Header.Get("Content-Type"), "application/json") {
+		raw, err := io.ReadAll(r.Body)
+		if err != nil {
+			writeErr(w, 400, "invalid request")
+			return
+		}
+		body = bytes.NewReader(ids.request(raw))
+	}
+	res, e := lib.Do(r.Context(), r.Method, path, body, r.Header)
 	if e != nil {
 		writeErr(w, 502, "Immich request failed; check the server connection")
 		return
@@ -278,12 +284,20 @@ func (s *Server) handleImmich(w http.ResponseWriter, r *http.Request) {
 	// follow it here, once, when it stays on this Immich and on a route the proxy allows.
 	if next := s.immichRedirect(c, r.Method, res); next != "" {
 		res.Body.Close()
-		if res, e = s.upstream(r.Context(), c, http.MethodGet, next, nil, r.Header); e != nil {
+		if res, e = lib.Do(r.Context(), http.MethodGet, next, nil, r.Header); e != nil {
 			writeErr(w, 502, "Immich request failed; check the server connection")
 			return
 		}
 	}
 	defer res.Body.Close()
+	if mapped && strings.HasPrefix(res.Header.Get("Content-Type"), "application/json") {
+		raw, err := io.ReadAll(io.LimitReader(res.Body, 64<<20))
+		if err == nil {
+			raw = ids.response(path, raw)
+			res.Header.Del("Content-Length")
+			res.Body = io.NopCloser(bytes.NewReader(raw))
+		}
+	}
 	relay(w, res)
 }
 

@@ -49,6 +49,13 @@ type linkRoute struct {
 
 var linkRoutes = []linkRoute{
 	{"GET", regexp.MustCompile(`^/api/v1/auth/me$`), ""},
+	// Pocket's contract (sdk/photos.go): what linked apps use
+	{"GET", regexp.MustCompile(`^/api/v1/photos/(features|timeline|albums|stats)$`), "photos:read"},
+	{"GET", regexp.MustCompile(`^/api/v1/photos/albums/[a-fA-F0-9-]{36}$`), "photos:read"},
+	{"POST", regexp.MustCompile(`^/api/v1/photos/search$`), "photos:read"},
+	{"GET", regexp.MustCompile(`^/api/v1/photos/assets/[a-fA-F0-9-]{36}(/(thumbnail|original|video))?$`), "photos:read"},
+	{"POST", regexp.MustCompile(`^/api/v1/photos/(assets|stacks)$`), "photos:write"},
+	// the legacy alias, for apps not yet on the contract (docs/library.md)
 	{"GET", regexp.MustCompile(`^/api/v1/immich/(users/me|timeline/(buckets|bucket)|albums)$`), "photos:read"},
 	{"POST", regexp.MustCompile(`^/api/v1/immich/search/(metadata|smart|random)$`), "photos:read"},
 	{"GET", regexp.MustCompile(`^/api/v1/photos(/[a-fA-F0-9-]{36}(/picture)?)?$`), "photos:read"},

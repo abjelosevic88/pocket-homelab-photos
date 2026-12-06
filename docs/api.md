@@ -13,7 +13,8 @@ The Go server embeds the Vite build and serves authenticated routes under `/api/
 | `GET /api/v1/connection` | Test current user's Immich connection; no credentials returned |
 | `PUT /api/v1/connection` | `{api_key}` or `{email,password}`; validated before replacing saved connection |
 | `DELETE /api/v1/connection` | Remove the direct credential, falling back to Core when available |
-| `/api/v1/immich/*` | Explicitly allowlisted Immich API methods; credentials injected on the server |
+| `/api/v1/photos/*` | Pocket's library contract `photos/v1` (search, timeline, assets, albums, people, memories, map, sharing, uploads, features): see [library.md](library.md) |
+| `/api/v1/immich/*` | Legacy alias: allowlisted Immich API methods on Immich drivers (IDs translated through the ID map), only thumbnails and originals otherwise |
 | `GET /api/v1/pocket/search?q=&limit=` | Pocket Search: photos and videos that match a description (Immich smart search), best first |
 | `GET /api/v1/pocket/day/{YYYY-MM-DD}?tz=` | Pocket Day: how many photos and videos were taken that day, and up to 12 of them with thumbnails |
 | `GET /api/v1/pocket/widget` | Pocket Hub: *On this day*, one row per earlier year with photos from today's date |

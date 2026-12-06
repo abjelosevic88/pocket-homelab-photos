@@ -2,6 +2,7 @@ package server
 
 import (
 	"bytes"
+	"errors"
 	"io"
 	"mime"
 	"net/http"
@@ -11,6 +12,7 @@ import (
 	"time"
 
 	core "github.com/abjelosevic88/pocket-homelab-core/sdk"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -48,11 +50,11 @@ func attachKinds(q core.AttachQuery) (images, videos bool) {
 }
 
 // assetMime is the photo's file type: Immich's, else guessed from the name.
-func assetMime(a immichAsset) string {
-	if m := strings.TrimSpace(a.OriginalMimeType); m != "" {
+func assetMime(a library.Asset) string {
+	if m := strings.TrimSpace(a.Mime); m != "" {
 		return m
 	}
-	if m := mime.TypeByExtension(strings.ToLower(filepath.Ext(a.OriginalFileName))); m != "" {
+	if m := mime.TypeByExtension(strings.ToLower(filepath.Ext(a.Name))); m != "" {
 		return strings.SplitN(m, ";", 2)[0]
 	}
 	if photoKind(a) == "video" {
@@ -61,16 +63,16 @@ func assetMime(a immichAsset) string {
 	return "image/jpeg"
 }
 
-func attachItem(a immichAsset) core.AttachItem {
+func attachItem(a library.Asset) core.AttachItem {
 	place, _ := photoPlace(a)
 	day := ""
 	if t, ok := wallClock(a); ok {
 		day = t.Format("2 Jan 2006")
 	}
-	it := core.AttachItem{ID: a.ID, Kind: "photo", Title: firstNonEmpty(strings.TrimSpace(a.OriginalFileName), kindWord(a)),
+	it := core.AttachItem{ID: a.ID, Kind: "photo", Title: firstNonEmpty(strings.TrimSpace(a.Name), kindWord(a)),
 		Sub: joinNonEmpty(" · ", day, firstNonEmpty(place, photoPeople(a))), Mime: assetMime(a), URL: photoURL(a.ID), Thumb: true}
-	if a.ExifInfo != nil && a.ExifInfo.FileSizeInByte > 0 {
-		it.Size = a.ExifInfo.FileSizeInByte
+	if a.Size > 0 {
+		it.Size = a.Size
 	}
 	if t, ok := takenAt(a); ok {
 		it.Date = t.UTC().Format(time.RFC3339)
@@ -88,73 +90,59 @@ func (s *Server) pocketAttach(r *http.Request, q core.AttachQuery) (*core.Attach
 		return out, nil
 	}
 	ctx := r.Context()
-	c, err := s.connection(ctx, userFrom(ctx))
+	l, err := s.library(ctx, userFrom(ctx))
 	if err != nil {
 		if noLibrary(err) {
 			return out, nil
 		}
 		return nil, err
 	}
-	filter := map[string]any{"trashedAt": map[string]any{"eq": nil}}
+	in := library.Query{}
 	if images != videos {
-		filter["type"] = map[string]any{"eq": map[bool]string{true: "IMAGE", false: "VIDEO"}[images]}
+		in.Kind = map[bool]string{true: "image", false: "video"}[images]
 	}
-	keep := func(a immichAsset) bool { return assetIDRe.MatchString(a.ID) && q.Accepts(assetMime(a)) }
-
+	keep := func(a library.Asset) bool { return assetIDRe.MatchString(a.ID) && q.Accepts(assetMime(a)) }
+	in.Cursor = q.Cursor
 	if q.Q != "" {
-		from := 0
-		if strings.HasPrefix(q.Cursor, "s") {
-			from, _ = strconv.Atoi(q.Cursor[1:])
+		// the best matches, read in slices ("s<n>" cursors)
+		in.Text, in.Match = q.Q, "smart"
+		if in.Cursor != "" && !strings.HasPrefix(in.Cursor, "s") {
+			in.Cursor = ""
 		}
-		if from < 0 || from >= attachSmartMax {
+		if from, _ := strconv.Atoi(strings.TrimPrefix(in.Cursor, "s")); from < 0 || from >= attachSmartMax {
 			return out, nil
 		}
-		size := min(from+q.Limit*2, attachSmartMax)
-		assets, _, err := s.searchAssets(ctx, c, "/search/smart", map[string]any{"query": q.Q, "size": size, "withExif": true, "filter": filter})
-		if err != nil {
-			return nil, err
+	} else {
+		// the library newest first ("m<…>" cursors)
+		notArchived := false
+		in.Archived = &notArchived
+		if in.Cursor != "" && !strings.HasPrefix(in.Cursor, "m") {
+			in.Cursor = ""
 		}
-		i := from
-		for ; i < len(assets) && len(out.Items) < q.Limit; i++ {
-			if keep(assets[i]) {
-				out.Items = append(out.Items, attachItem(assets[i]))
-			}
-		}
-		// more when Immich had more than was read, or filled the page it was asked for
-		if i < len(assets) || (len(assets) == size && size < attachSmartMax) {
-			out.Next = "s" + strconv.Itoa(i)
-		}
-		return out, nil
-	}
-
-	filter["visibility"] = map[string]any{"eq": "timeline"}
-	cursor := ""
-	if strings.HasPrefix(q.Cursor, "m") {
-		cursor = q.Cursor[1:]
 	}
 	for page := 0; page < attachPages && len(out.Items) < q.Limit; page++ {
-		body := map[string]any{"filter": filter, "size": q.Limit - len(out.Items), "withExif": true,
-			"orderBy": map[string]string{"field": "fileCreatedAt", "direction": "desc"}}
-		if cursor != "" {
-			body["cursor"] = cursor
-		}
-		assets, next, err := s.searchAssets(ctx, c, "/search/metadata", body)
+		in.Limit = q.Limit - len(out.Items) // never more than fits, so nothing read is skipped
+		res, err := l.Search(ctx, in)
 		if err != nil {
 			return nil, err
 		}
-		for _, a := range assets {
-			if keep(a) {
+		for _, a := range res.Items {
+			if keep(a) && len(out.Items) < q.Limit {
 				out.Items = append(out.Items, attachItem(a))
 			}
 		}
-		if cursor = next; next == "" || len(assets) == 0 {
-			cursor = ""
+		in.Cursor = res.Next
+		if res.Next == "" || len(res.Items) == 0 {
 			break
 		}
+		if in.Text != "" {
+			if from, _ := strconv.Atoi(strings.TrimPrefix(res.Next, "s")); from >= attachSmartMax {
+				in.Cursor = ""
+				break
+			}
+		}
 	}
-	if cursor != "" {
-		out.Next = "m" + cursor
-	}
+	out.Next = in.Cursor
 	return out, nil
 }
 
@@ -166,18 +154,22 @@ func (s *Server) pocketAttachThumb(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 404, "not found")
 		return
 	}
-	c, e := s.connection(r.Context(), userFrom(r.Context()))
+	l, e := s.library(r.Context(), userFrom(r.Context()))
 	if e != nil {
 		writeErr(w, 404, "not found")
 		return
 	}
-	res, e := s.upstream(r.Context(), c, http.MethodGet, "/assets/"+id+"/thumbnail?size=thumbnail", nil, http.Header{})
+	res, e := l.Media(r.Context(), id, library.MediaThumbnail, library.MediaOptions{Edited: true})
+	if errors.Is(e, library.ErrNotFound) {
+		writeErr(w, 404, "not found")
+		return
+	}
 	if e != nil {
-		writeErr(w, 502, "Immich request failed")
+		writeErr(w, 502, "the library could not give the picture")
 		return
 	}
 	defer res.Body.Close()
-	if res.StatusCode != 200 {
+	if res.Status != 200 {
 		writeErr(w, 404, "not found")
 		return
 	}

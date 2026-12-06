@@ -1,7 +1,7 @@
 // Where the photos were taken: a bundled world map (no tile requests) and one card per place.
 import { useEffect, useMemo, useRef, useState } from 'react'
 import { Link } from 'react-router-dom'
-import { cloudThumb, clouds, immich, isAbort } from '../lib/api'
+import { cloudThumb, clouds, isAbort, photos } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { PhotoMap } from '../components/PhotoMap'
 import { placeName, plural, thumb } from '../lib/photos'
@@ -10,14 +10,14 @@ import { Icon } from '../components/icons'
 import { NeedsLibrary } from '../components/Library'
 import { Viewer } from '../components/Viewer'
 import { CloudViewer } from '../components/CloudViewer'
-import { Empty, Loading, PageHeader, errMsg } from '../components/ui'
+import { Empty, FeatureNote, Loading, PageHeader, errMsg } from '../components/ui'
 
 export default function Places() {
   return <NeedsLibrary><PlacesInner /></NeedsLibrary>
 }
 
 function PlacesInner() {
-  const { version, bump, clouds: accounts } = useApp()
+  const { version, bump, clouds: accounts, feature } = useApp()
   const [library, setLibrary] = useState<MapMarker[] | null>(null)
   const [cloudMarkers, setCloudMarkers] = useState<MapMarker[]>([])
   const [showClouds, setShowClouds] = useState(() => localStorage.getItem('pp-places-clouds') !== '0')
@@ -31,7 +31,7 @@ function PlacesInner() {
   const [open, setOpen] = useState<{ assets: Asset[]; index: number } | null>(null)
   useEffect(() => {
     const c = new AbortController()
-    immich.get<MapMarker[]>('/map/markers', c.signal).then(setLibrary).catch(e => { if (!isAbort(e)) setError(errMsg(e)) })
+    photos.map(c.signal).then(setLibrary).catch(e => { if (!isAbort(e)) setError(errMsg(e)) })
     return () => c.abort()
   }, [version])
   // Photos that live in the person's clouds, from Photos' own index; none is fine.
@@ -64,9 +64,9 @@ function PlacesInner() {
     setOpening(true)
     try {
       // The viewer fetches details as you browse; don't fan out thousands of requests.
-      const first = await immich.get<Asset>('/assets/' + ms[i].id)
+      const first = await photos.asset(ms[i].id)
       if (request !== photoRequest.current) return
-      const assets: Asset[] = ms.map(m => ({ id: m.id, type: 'IMAGE', originalFileName: 'Photo', fileCreatedAt: '', isFavorite: false, isTrashed: false, visibility: 'timeline' }))
+      const assets: Asset[] = ms.map(m => ({ id: m.id, kind: 'image', name: 'Photo', favorite: false, archived: false, trashed: false }))
       assets[i] = first
       setOpen({ assets, index: i })
     } catch (e) { if (request === photoRequest.current) setError(errMsg(e)) }
@@ -76,6 +76,7 @@ function PlacesInner() {
     <div className="page">
       <PageHeader title="Places" sub={library ? `${plural(library.length, 'photo')} with a location · ${plural(groups.length, 'place')}${cloudMarkers.length ? ` · ${cloudMarkers.length.toLocaleString()} more in your clouds` : ''}` : 'See where your memories take you.'}
         actions={cloudMarkers.length > 0 && <button type="button" className={`chip toggle ${showClouds ? 'on' : ''}`} aria-pressed={showClouds} title="Show photos from your clouds on the map" onClick={() => { setShowClouds(v => !v); select(null) }}><Icon name="cloud" size={14} />Clouds</button>} />
+      <FeatureNote feature={feature('map')} what="The map" />
       {error && <div className="callout danger"><Icon name="alert" size={15} /><span>{error}</span></div>}
       {!markers && !error && <Loading label="Finding your places…" />}
       {markers && !markers.length && <Empty icon="pin" title="Every photo has a place">Photos with a location show up here, on the map.</Empty>}

@@ -54,6 +54,11 @@ type Config struct {
 	// the app makes its administrator and gives everyone their own account.
 	// "true", "auto" (only a fresh Immich, or one this app set up before) or "" (never).
 	ImmichBundled string
+	// LibraryDriver is where the library lives (LIBRARY_DRIVER): "immich-bundled",
+	// "immich-external" or "native" (the Pocket library; not built yet). Unset, an
+	// install keeps the Immich mode it had: bundled when IMMICH_BUNDLED is set, else
+	// an Immich reached with each person's own key (IMMICH_URL or Pocket Core).
+	LibraryDriver string
 
 	// Clouds people can index (docs/clouds.md). The OAuth clouds need the box owner's own client
 	// registration; the redirect URI is BASE_URL/api/v1/clouds/oauth/<kind>/callback.
@@ -149,6 +154,7 @@ func Load() (*Config, error) {
 		ImmichURL:       strings.TrimRight(env("IMMICH_URL", ""), "/"),
 		ImmichPublicURL: strings.TrimRight(env("IMMICH_PUBLIC_URL", ""), "/"),
 		ImmichBundled:   bundledMode(env("IMMICH_BUNDLED", "")),
+		LibraryDriver:   strings.ToLower(strings.TrimSpace(env("LIBRARY_DRIVER", ""))),
 
 		GoogleClientID:        env("GOOGLE_CLIENT_ID", ""),
 		GoogleClientSecret:    env("GOOGLE_CLIENT_SECRET", ""),
@@ -166,6 +172,23 @@ func Load() (*Config, error) {
 	case "local", "proxy", "none":
 	default:
 		return nil, fmt.Errorf("AUTH_MODE must be one of local, proxy, none (got %q)", c.AuthMode)
+	}
+	switch c.LibraryDriver {
+	case "":
+		c.LibraryDriver = "immich-external"
+		if c.ImmichBundled != "" {
+			c.LibraryDriver = "immich-bundled"
+		}
+	case "immich-bundled":
+		if c.ImmichBundled == "" {
+			c.ImmichBundled = "auto" // only a fresh Immich, or one this app set up before
+		}
+	case "immich-external":
+		c.ImmichBundled = ""
+	case "native":
+		return nil, fmt.Errorf("LIBRARY_DRIVER=native (the Pocket library) isn't available in this version yet; use immich-bundled or immich-external")
+	default:
+		return nil, fmt.Errorf("LIBRARY_DRIVER must be one of immich-bundled, immich-external, native (got %q)", c.LibraryDriver)
 	}
 	if c.ImmichBundled != "" && c.ImmichURL == "" {
 		return nil, fmt.Errorf("IMMICH_BUNDLED needs IMMICH_URL (the bundled Immich's address, e.g. http://immich-server:2283)")

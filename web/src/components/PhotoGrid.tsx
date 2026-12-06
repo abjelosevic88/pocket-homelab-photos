@@ -1,7 +1,7 @@
 // The date-grouped grid of thumbnails, with selection (click, shift-click a range, a whole day).
 import { useMemo, useRef } from 'react'
 import { useApp } from '../lib/app-context'
-import { fmtDuration, type Grouping, groupAssets, groupLabel } from '../lib/photos'
+import { fmtDuration, type Grouping, groupAssets, groupLabel, isVideo, takenAt } from '../lib/photos'
 import { thumb } from '../lib/photos'
 import type { Asset } from '../lib/types'
 import { Icon } from './icons'
@@ -54,15 +54,15 @@ export function PhotoGrid({ assets, grouping, selected, setSelected, selecting, 
                 const on = selected.has(a.id)
                 const w = a.width && a.height ? a.width / a.height : 1
                 return (
-                  <div key={a.id} data-photo-month={(a.localDateTime || a.fileCreatedAt).slice(0, 7)} className={`tile ${on ? 'selected' : ''}`} style={{ ['--ar' as string]: Math.min(2.2, Math.max(0.6, w)) }}>
-                    <button type="button" className="tile-open" aria-label={`Open ${a.exifInfo?.description || a.originalFileName || 'photo'}`}
+                  <div key={a.id} data-photo-month={takenAt(a).slice(0, 7)} className={`tile ${on ? 'selected' : ''}`} style={{ ['--ar' as string]: Math.min(2.2, Math.max(0.6, w)) }}>
+                    <button type="button" className="tile-open" aria-label={`Open ${a.description || a.name || 'photo'}`}
                       onClick={e => { if (picking || e.shiftKey) toggle(a, e.shiftKey); else onOpen(index.get(a.id)!) }}>
                       <img src={thumb(a)} loading="lazy" alt="" draggable={false} onError={e => e.currentTarget.classList.add('broken')} />
-                      {a.type === 'VIDEO' && <span className="tile-badge"><Icon name="play" size={10} />{fmtDuration(a.duration) || 'Video'}</span>}
-                      {a.livePhotoVideoId && <span className="tile-badge"><Icon name="live" size={11} />Live</span>}
-                      {a.isFavorite && <span className="tile-fav"><Icon name="heart" size={15} fill /></span>}
+                      {isVideo(a) && <span className="tile-badge"><Icon name="play" size={10} />{fmtDuration(a.duration_ms) || 'Video'}</span>}
+                      {a.live_video_id && <span className="tile-badge"><Icon name="live" size={11} />Live</span>}
+                      {a.favorite && <span className="tile-fav"><Icon name="heart" size={15} fill /></span>}
                     </button>
-                    <button type="button" className="tile-check" aria-label={`Select ${a.originalFileName || 'photo'}`} aria-pressed={on} onClick={e => toggle(a, e.shiftKey)}>
+                    <button type="button" className="tile-check" aria-label={`Select ${a.name || 'photo'}`} aria-pressed={on} onClick={e => toggle(a, e.shiftKey)}>
                       <Icon name={on ? 'check' : 'circle'} size={on ? 13 : 20} strokeWidth={on ? 3 : 1.75} />
                     </button>
                   </div>

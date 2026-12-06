@@ -2,11 +2,11 @@
 // search results, an album, a person and a place.
 import { useCallback, useEffect, useLayoutEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate, useParams, useSearchParams } from 'react-router-dom'
-import { IMMICH, immich, isAbort } from '../lib/api'
+import { isAbort, photos } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import type { GalleryView } from '../lib/nav'
 import { type Grouping, plural, thumb } from '../lib/photos'
-import type { Album, Asset, Person } from '../lib/types'
+import type { Album, Asset, Person, PhotoQuery } from '../lib/types'
 import { AlbumPicker, ShareDialog } from '../components/dialogs'
 import { Icon } from '../components/icons'
 import { Crumb, usePageTitle } from '../components/Layout'
@@ -26,7 +26,7 @@ const SUB: Partial<Record<GalleryView, string>> = {
   trash: 'Restore what you want to keep. Immich empties the trash after its retention period.',
 }
 const GROUPINGS: { value: Grouping; label: string }[] = [{ value: 'all', label: 'All' }, { value: 'day', label: 'Days' }, { value: 'month', label: 'Months' }, { value: 'year', label: 'Years' }]
-const SEARCH_IN = [{ value: 'smart', label: 'What is in the photo' }, { value: 'filename', label: 'File names' }, { value: 'ocr', label: 'Text in photos' }]
+const SEARCH_IN = [{ value: 'smart', label: 'What is in the photo', feature: 'smart_search' as const }, { value: 'filename', label: 'File names' }, { value: 'ocr', label: 'Text in photos', feature: 'ocr' as const }]
 const MEDIA = [{ value: '', label: 'Photos and videos' }, { value: 'IMAGE', label: 'Photos' }, { value: 'VIDEO', label: 'Videos' }]
 
 async function warmThumbnails(assets: Asset[], signal: AbortSignal) {
@@ -60,7 +60,13 @@ function GalleryInner({ view }: { view: GalleryView }) {
   const { id = '', place = '' } = useParams()
   const [sp, setSp] = useSearchParams()
   const navigate = useNavigate()
-  const { version, bump, grouping, setGrouping, density, setDensity, albums } = useApp()
+  const { version, bump, grouping, setGrouping, density, setDensity, albums, feature } = useApp()
+  // search modes the library has: hidden when it has none, disabled with the reason when it needs an add-on or is down
+  const searchModes = SEARCH_IN.filter(o => !o.feature || feature(o.feature).status !== 'unsupported').map(o => {
+    const f = o.feature ? feature(o.feature) : { status: 'ok' }
+    return { value: o.value, label: f.status === 'ok' ? o.label : `${o.label} (${f.status === 'unavailable' ? 'temporarily unavailable' : 'not switched on'})`, disabled: f.status !== 'ok' }
+  })
+  const smartOK = feature('smart_search').status === 'ok'
   const { toast } = useToast()
   const [assets, setAssets] = useState<Asset[]>([])
   const [next, setNext] = useState<string | null>(null)
@@ -82,7 +88,7 @@ function GalleryInner({ view }: { view: GalleryView }) {
   useEffect(() => {
     if (!linked) { setSingle(null); return }
     let live = true
-    immich.get<Asset>(`/assets/${linked}`).then(a => { if (live) setSingle(a) }).catch(e => { if (live) toast(errMsg(e), 'err') })
+    photos.asset(linked).then(a => { if (live) setSingle(a) }).catch(e => { if (live) toast(errMsg(e), 'err') })
     return () => { live = false }
   }, [linked]) // eslint-disable-line react-hooks/exhaustive-deps
   const closeSingle = () => { setSingle(null); setSp(p => { const n = new URLSearchParams(p); n.delete('photo'); return n }, { replace: true }) }
@@ -93,7 +99,7 @@ function GalleryInner({ view }: { view: GalleryView }) {
   const jumpDate = view === 'library' && /^\d{4}(-\d{2})?$/.test(sp.get('date') || '') ? sp.get('date')! : ''
   const [visibleMonth, setVisibleMonth] = useState('')
   const q = sp.get('q') || ''
-  const searchIn = sp.get('in') || 'smart'
+  const searchIn = sp.get('in') || (smartOK ? 'smart' : 'filename')
   const type = sp.get('type') || ''
   const from = sp.get('from') || ''
   const until = sp.get('until') || ''
@@ -105,36 +111,36 @@ function GalleryInner({ view }: { view: GalleryView }) {
 
   useEffect(() => {
     if (view !== 'person') { setPerson(null); return }
-    immich.get<Person>('/people/' + id).then(setPerson).catch(() => setPerson(null))
+    photos.person(id).then(setPerson).catch(() => setPerson(null))
   }, [view, id, version])
 
   usePageTitle(
-    view === 'album' ? <Crumb to="/albums" parent="Albums">{album?.albumName || 'Album'}</Crumb>
+    view === 'album' ? <Crumb to="/albums" parent="Albums">{album?.name || 'Album'}</Crumb>
       : view === 'person' ? <Crumb to="/people" parent="People">{person?.name || 'Someone'}</Crumb>
         : view === 'place' ? <Crumb to="/places" parent="Places">{city}</Crumb>
           : null,
-    [view, album?.albumName, person?.name, city],
+    [view, album?.name, person?.name, city],
   )
 
-  // Immich 3.2+ structured search filters
-  const filter = useCallback(() => {
-    const f: Record<string, unknown> = {
-      trashedAt: view === 'trash' ? { ne: null } : { eq: null },
-      visibility: { eq: view === 'archive' ? 'archive' : 'timeline' },
-    }
-    if (['trash', 'album', 'person', 'search', 'place'].includes(view)) delete f.visibility
-    if (view === 'favorites') f.isFavorite = { eq: true }
-    if (view === 'videos' || type) f.type = { eq: view === 'videos' ? 'VIDEO' : type }
-    if (view === 'album') f.albumIds = { any: [id] }
-    if (view === 'person') f.personIds = { any: [id] }
-    if (view === 'place') f.city = { eq: city }
-    if (from || until) f.takenAt = { ...(from ? { gte: new Date(from + 'T00:00:00').toISOString() } : {}), ...(until ? { lte: new Date(until + 'T23:59:59').toISOString() } : {}) }
+  // Pocket's library query (the same whichever library is behind Photos)
+  const query = useCallback((): PhotoQuery => {
+    const f: PhotoQuery = { limit: 120 }
+    if (view === 'trash') f.trashed = true
+    else if (view === 'archive') f.archived = true
+    else if (!['album', 'person', 'search', 'place'].includes(view)) f.archived = false
+    if (view === 'favorites') f.favorite = true
+    if (view === 'videos' || type) f.kind = view === 'videos' || type === 'VIDEO' ? 'video' : 'image'
+    if (view === 'album') f.album_id = id
+    if (view === 'person') f.person_id = id
+    if (view === 'place') f.city = city
+    if (from) f.from = new Date(from + 'T00:00:00').toISOString()
+    if (until) f.until = new Date(until + 'T23:59:59').toISOString()
     if (jumpDate) {
       const year = Number(jumpDate.slice(0, 4)), month = jumpDate.length === 7 ? Number(jumpDate.slice(5)) : 12
-      f.takenAt = { lt: new Date(year, month, 1).toISOString() }
+      delete f.from; delete f.until
+      f.before = new Date(year, month, 1).toISOString()
     }
-    if (view === 'search' && q && searchIn === 'ocr') f.ocr = { matches: q }
-    if (view === 'search' && q && searchIn === 'filename') f.originalFileName = { like: '%' + q + '%' }
+    if (view === 'search' && q) { f.text = q; f.match = searchIn === 'ocr' ? 'ocr' : searchIn === 'filename' ? 'filename' : 'smart' }
     return f
   }, [view, id, city, type, from, until, q, searchIn, jumpDate])
 
@@ -145,26 +151,23 @@ function GalleryInner({ view }: { view: GalleryView }) {
     abort.current = c
     setLoading(true); setReplacing(!cursor); setError('')
     try {
-      const body = {
-        filter: filter(), size: 120, withExif: true,
-        ...(smart ? { query: q } : { ...(cursor ? { cursor } : {}), orderBy: { field: view === 'recent' ? 'createdAt' : 'fileCreatedAt', direction: jumpDate ? 'desc' : order } }),
-      }
-      const v = await immich.post<{ assets: { items: Asset[]; nextCursor?: string | null } }>(smart ? '/search/smart' : '/search/metadata', body, c.signal)
+      const body: PhotoQuery = { ...query(), ...(smart ? {} : { ...(cursor ? { cursor } : {}), sort: view === 'recent' ? 'added' : 'taken', order: jumpDate ? 'desc' : order }) }
+      const v = await photos.search(body, c.signal)
       if (g !== generation.current || c.signal.aborted) return
       if (!cursor && scrollAfterLoad.current) {
         // Warm the first screen before swapping grids, so new thumbnails don't flash blank.
-        await warmThumbnails(v.assets.items.slice(0, 18), c.signal)
+        await warmThumbnails(v.items.slice(0, 18), c.signal)
         if (g !== generation.current || c.signal.aborted) return
         scrollOnCommit.current = true
         scrollAfterLoad.current = false
       }
-      setAssets(old => (cursor ? [...old, ...v.assets.items.filter(a => !old.some(o => o.id === a.id))] : v.assets.items))
-      // Structured smart search returns the best matches without pagination.
-      setNext(smart ? null : v.assets.nextCursor || null)
+      setAssets(old => (cursor ? [...old, ...v.items.filter(a => !old.some(o => o.id === a.id))] : v.items))
+      // A smart search shows its best matches on one page.
+      setNext(smart ? null : v.next || null)
     } catch (e) {
       if (!isAbort(e) && g === generation.current) { setError(errMsg(e)); scrollAfterLoad.current = false }
     } finally { if (g === generation.current) { setLoading(false); setReplacing(false) } }
-  }, [filter, smart, q, order, view, jumpDate])
+  }, [query, smart, order, view, jumpDate])
 
   useEffect(() => {
     generation.current++
@@ -241,21 +244,20 @@ function GalleryInner({ view }: { view: GalleryView }) {
     if (!ids.length) return
     setBusy(true)
     try {
-      if (action === 'trash' || action === 'delete') await immich.del('/assets', { ids, force: action === 'delete' })
-      else if (action === 'restore') await immich.post('/trash/restore/assets', { ids })
+      if (action === 'trash' || action === 'delete') await photos.trash(ids, action === 'delete')
+      else if (action === 'restore') await photos.restore(ids)
       else if (action === 'remove') {
-        const r = await immich.del<{ success: boolean }[]>(`/albums/${id}/assets`, { ids })
-        if (r?.some(x => !x.success)) throw new Error('Some photos could not be removed. Refresh the album and try again.')
-      } else await immich.put('/assets', { ids, ...(action === 'favorite' || action === 'unfavorite' ? { isFavorite: action === 'favorite' } : { visibility: action === 'archive' ? 'archive' : 'timeline' }) })
+        const r = await photos.removeFromAlbum(id, ids)
+        if (r?.failed?.length) throw new Error('Some photos could not be removed. Refresh the album and try again.')
+      } else await photos.updateMany(ids, action === 'favorite' || action === 'unfavorite' ? { favorite: action === 'favorite' } : { archived: action === 'archive' })
       done({ trash: 'Moved to Recently deleted', delete: 'Deleted for good', restore: 'Restored', remove: 'Removed from the album', favorite: 'Added to favorites', unfavorite: 'Removed from favorites', archive: 'Archived', unarchive: 'Back in the library' }[action])
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
   async function downloadZip() {
     setBusy(true)
     try {
-      const r = await fetch(IMMICH + '/download/archive', { method: 'POST', headers: { 'Content-Type': 'application/json', 'X-Pocket-Source': 'web' }, body: JSON.stringify({ assetIds: ids, archiveName: 'Pocket Photos' }) })
-      if (!r.ok) throw new Error('The download could not be prepared')
-      const url = URL.createObjectURL(await r.blob())
+      const blob = await photos.download(ids)
+      const url = URL.createObjectURL(blob)
       const a = document.createElement('a')
       a.href = url; a.download = 'Pocket Photos.zip'; a.click()
       setTimeout(() => URL.revokeObjectURL(url), 60000)
@@ -263,7 +265,7 @@ function GalleryInner({ view }: { view: GalleryView }) {
   }
 
   const setParam = (k: string, v: string) => { const n = new URLSearchParams(sp); if (v) n.set(k, v); else n.delete(k); setSp(n, { replace: true }) }
-  const title = view === 'library' ? 'All photos' : view === 'search' ? (q ? `“${q}”` : 'Search') : view === 'album' ? album?.albumName || 'Album' : view === 'person' ? person?.name || 'Someone' : view === 'place' ? city : { favorites: 'Favorites', videos: 'Videos', recent: 'Recently added', archive: 'Archive', trash: 'Recently deleted' }[view as string] || ''
+  const title = view === 'library' ? 'All photos' : view === 'search' ? (q ? `“${q}”` : 'Search') : view === 'album' ? album?.name || 'Album' : view === 'person' ? person?.name || 'Someone' : view === 'place' ? city : { favorites: 'Favorites', videos: 'Videos', recent: 'Recently added', archive: 'Archive', trash: 'Recently deleted' }[view as string] || ''
   const count = assets.length ? `${plural(assets.length, 'item')}${next ? '+' : ''}` : ''
   const sub = view === 'album' ? [album?.description, count].filter(Boolean).join(' · ') : [SUB[view], count].filter(Boolean).join(' · ')
   const picking = selecting || selected.size > 0
@@ -294,11 +296,11 @@ function GalleryInner({ view }: { view: GalleryView }) {
             <input name="q" key={q} defaultValue={q} placeholder="A beach at sunset, a red car, a birthday cake…" aria-label="Search photos" />
           </form>
           <div className="search-filters">
-            <Select value={searchIn} options={SEARCH_IN} onChange={v => setParam('in', v === 'smart' ? '' : v)} label="Search in" size="sm" className="inline" />
+            <Select value={searchIn} options={searchModes} onChange={v => setParam('in', v === (smartOK ? 'smart' : 'filename') ? '' : v)} label="Search in" size="sm" className="inline" />
             <Select value={type} options={MEDIA} onChange={v => setParam('type', v)} label="Media" size="sm" className="inline" />
             <label className="date-filter"><span>From</span><input type="date" value={from} onChange={e => setParam('from', e.target.value)} /></label>
             <label className="date-filter"><span>Until</span><input type="date" value={until} onChange={e => setParam('until', e.target.value)} /></label>
-            {(type || from || until || searchIn !== 'smart') && <button type="button" className="btn ghost sm" onClick={() => setSp(q ? { q } : {}, { replace: true })}>Clear filters</button>}
+            {(type || from || until || sp.get('in')) && <button type="button" className="btn ghost sm" onClick={() => setSp(q ? { q } : {}, { replace: true })}>Clear filters</button>}
           </div>
         </div>
       )}
@@ -359,14 +361,14 @@ function GalleryInner({ view }: { view: GalleryView }) {
       {dialog === 'share-album' && <ShareDialog albumId={id} onClose={() => setDialog(null)} />}
       {dialog === 'trash' && <Confirm title={`Move ${plural(ids.length, 'item')} to Recently deleted?`} message="You can restore them from Recently deleted." confirmLabel="Move to trash" onCancel={() => setDialog(null)} onConfirm={() => act('trash')} />}
       {dialog === 'delete' && <Confirm title={`Delete ${plural(ids.length, 'item')} for good?`} message="The originals are removed from Immich. This can’t be undone." confirmLabel="Delete forever" onCancel={() => setDialog(null)} onConfirm={() => act('delete')} />}
-      {dialog === 'rename' && <Prompt title="Rename album" label="Album name" value={album?.albumName} onClose={() => setDialog(null)} onDone={async name => {
-        try { await immich.patch(`/albums/${id}`, { albumName: name }); setDialog(null); bump(); toast('Album renamed') } catch (e) { toast(errMsg(e), 'err') }
+      {dialog === 'rename' && <Prompt title="Rename album" label="Album name" value={album?.name} onClose={() => setDialog(null)} onDone={async name => {
+        try { await photos.renameAlbum(id, name); setDialog(null); bump(); toast('Album renamed') } catch (e) { toast(errMsg(e), 'err') }
       }} />}
-      {dialog === 'delete-album' && <Confirm title={`Delete “${album?.albumName || 'this album'}”?`} message="The album goes away. The photos in it stay in your library." confirmLabel="Delete album" onCancel={() => setDialog(null)} onConfirm={async () => {
-        try { await immich.del(`/albums/${id}`); setDialog(null); bump(); navigate('/albums'); toast('Album deleted') } catch (e) { toast(errMsg(e), 'err') }
+      {dialog === 'delete-album' && <Confirm title={`Delete “${album?.name || 'this album'}”?`} message="The album goes away. The photos in it stay in your library." confirmLabel="Delete album" onCancel={() => setDialog(null)} onConfirm={async () => {
+        try { await photos.deleteAlbum(id); setDialog(null); bump(); navigate('/albums'); toast('Album deleted') } catch (e) { toast(errMsg(e), 'err') }
       }} />}
       {dialog === 'name-person' && <Prompt title={person?.name ? 'Rename' : 'Who is this?'} label="Name" value={person?.name} onClose={() => setDialog(null)} onDone={async name => {
-        try { await immich.put(`/people/${id}`, { name }); setDialog(null); bump(); toast('Saved') } catch (e) { toast(errMsg(e), 'err') }
+        try { await photos.renamePerson(id, name); setDialog(null); bump(); toast('Saved') } catch (e) { toast(errMsg(e), 'err') }
       }} />}
       </div>
       {view === 'library' && <PhotoTimeline active={visibleMonth || jumpDate} onJump={jumpToDate} mobileOpen={timelineOpen} onClose={() => setTimelineOpen(false)} />}

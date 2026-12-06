@@ -1,7 +1,7 @@
 // The app shell: sidebar, top bar, search palette, shortcuts — the Pocket Calendar layout.
 import React, { createContext, useContext, useEffect, useRef, useState } from 'react'
 import { Link, Outlet, useLocation, useNavigate } from 'react-router-dom'
-import { api, immich, V1 } from '../lib/api'
+import { api, photos, V1 } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { cloudKind } from '../lib/clouds'
 import { LIBRARY_NAV, MORE_NAV, SECTION_TITLE } from '../lib/nav'
@@ -153,7 +153,7 @@ export default function Layout() {
         {shortcuts && <ShortcutsSheet onClose={() => setShortcuts(false)} />}
         {newAlbum && <Prompt title="New album" label="Album name" placeholder="A weekend to remember" button="Create album" onClose={() => setNewAlbum(false)} onDone={async name => {
           try {
-            const a = await immich.post<Album>('/albums', { albumName: name, assetIds: [] })
+            const a = await photos.createAlbum(name)
             setNewAlbum(false); bump(); navigate(`/albums/${a.id}`)
           } catch (e) { toast((e as Error).message, 'err') }
         }} />}

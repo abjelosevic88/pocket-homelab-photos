@@ -10,12 +10,12 @@ import { newItems, type NewKind } from './Layout'
 import { type Anchor, Menu, rectOf } from './ui'
 
 export function Sidebar({ onNew, onNavigate }: { onNew: (k: NewKind) => void; onNavigate: () => void }) {
-  const { status, connection, stats, clouds } = useApp()
+  const { status, connection, stats, clouds, feature } = useApp()
   const loc = useLocation()
   const [menu, setMenu] = useState<Anchor | null>(null)
   const title = status?.title || 'Pocket Photos'
-  const quota = connection?.user?.quotaSizeInBytes || 0
-  const usage = connection?.user?.quotaUsageInBytes || 0
+  const quota = connection?.user?.quota_bytes || 0
+  const usage = connection?.user?.used_bytes || 0
   const active = (to: string) => (to === '/' ? loc.pathname === '/' : loc.pathname === to || loc.pathname.startsWith(to + '/'))
   return (
     <aside className="sidebar" aria-label="Photos">
@@ -30,7 +30,7 @@ export function Sidebar({ onNew, onNavigate }: { onNew: (k: NewKind) => void; on
       {menu && <Menu anchor={menu} items={newItems(onNew, !!connection?.connected)} onClose={() => setMenu(null)} width={252} />}
 
       <nav className="sb-nav" aria-label="Library">
-        {LIBRARY_NAV.map(n => (
+        {LIBRARY_NAV.filter(n => !n.feature || feature(n.feature).status !== 'unsupported').map(n => (
           <NavLink key={n.to} to={n.to} end={n.to === '/'} onClick={onNavigate} className={`sb-nav-item ${active(n.to) ? 'active' : ''}`}>
             <Icon name={n.icon} size={16} />{n.label}
             {n.to === '/' && !!stats?.total && <span className="sb-count tnum">{stats.total.toLocaleString()}</span>}

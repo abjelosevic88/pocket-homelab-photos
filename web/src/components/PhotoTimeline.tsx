@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useMemo, useState } from 'react'
 import { createPortal } from 'react-dom'
 import { useMediaQuery } from './ui'
-import { immich, isAbort } from '../lib/api'
+import { isAbort, photos } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { Icon } from './icons'
 
@@ -20,7 +20,7 @@ export function PhotoTimeline({ active, onJump, mobileOpen, onClose, loadBuckets
   useEffect(() => {
     const controller = new AbortController()
     setError(false); setBuckets(null)
-    ;(loadBuckets ? loadBuckets(controller.signal) : immich.get<Bucket[]>('/timeline/buckets?visibility=timeline&isTrashed=false&order=desc', controller.signal))
+    ;(loadBuckets ? loadBuckets(controller.signal) : photos.timeline(controller.signal).then(bs => bs.map(b => ({ timeBucket: b.date, count: b.count }))))
       .then(data => {
         if (controller.signal.aborted) return
         setBuckets(data)

@@ -27,6 +27,7 @@ import (
 	"github.com/go-chi/chi/v5"
 
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/cloud"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/store"
 )
 
@@ -1015,7 +1016,7 @@ func (s *Server) geocodePending(ctx context.Context, a *store.CloudAccount) {
 	if err != nil {
 		return
 	}
-	c, err := s.connection(ctx, owner)
+	l, err := s.library(ctx, owner)
 	if err != nil {
 		return
 	}
@@ -1028,38 +1029,16 @@ func (s *Server) geocodePending(ctx context.Context, a *store.CloudAccount) {
 			key := fmt.Sprintf("%.2f,%.2f", *it.Lat, *it.Lon)
 			city, country, ok := s.store.Geocache(ctx, key)
 			if !ok {
-				city, country, err = s.reverseGeocode(ctx, c, *it.Lat, *it.Lon)
+				p, err := l.ReverseGeocode(ctx, *it.Lat, *it.Lon)
 				if err != nil {
-					return // Immich unreachable or too old: try again with the next scan
+					return // the library unreachable or without a geocoder: try again with the next scan
 				}
+				city, country = firstNonEmpty(p.City, p.State), p.Country
 				_ = s.store.PutGeocache(ctx, key, city, country)
 			}
 			_ = s.store.SetCloudPlace(ctx, it.ID, city, country)
 		}
 	}
-}
-
-func (s *Server) reverseGeocode(ctx context.Context, c *connection, lat, lon float64) (string, string, error) {
-	res, err := s.upstream(ctx, c, "GET", fmt.Sprintf("/map/reverse-geocode?lat=%f&lon=%f", lat, lon), nil, nil)
-	if err != nil {
-		return "", "", err
-	}
-	defer res.Body.Close()
-	if res.StatusCode != 200 {
-		return "", "", fmt.Errorf("reverse geocode: %s", res.Status)
-	}
-	var out []struct {
-		City    string `json:"city"`
-		State   string `json:"state"`
-		Country string `json:"country"`
-	}
-	if err := json.NewDecoder(io.LimitReader(res.Body, 64<<10)).Decode(&out); err != nil {
-		return "", "", err
-	}
-	if len(out) == 0 {
-		return "", "", nil
-	}
-	return firstNonEmpty(out[0].City, out[0].State), out[0].Country, nil
 }
 
 func (s *Server) scanEvery() time.Duration {
@@ -1437,7 +1416,7 @@ func (s *Server) handleCloudImport(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	ctx := r.Context()
-	c, err := s.connection(ctx, userFrom(ctx))
+	l, err := s.library(ctx, userFrom(ctx))
 	if err != nil {
 		writeErr(w, 409, err.Error())
 		return
@@ -1459,25 +1438,20 @@ func (s *Server) handleCloudImport(w http.ResponseWriter, r *http.Request) {
 	}
 	created, _ := time.Parse(time.RFC3339, firstNonEmpty(it.TakenAt, it.ModifiedAt))
 	modified, _ := time.Parse(time.RFC3339, it.ModifiedAt)
-	up, err := s.uploadToImmich(ctx, c, it.Name, res.Body, created, modified)
+	up, err := l.Upload(ctx, library.Upload{Name: it.Name, Body: res.Body, Taken: created, Modified: modified})
 	if err != nil {
+		var le *library.Error
+		if errors.As(err, &le) && errors.Is(err, library.ErrInvalid) {
+			writeErr(w, 400, err.Error())
+			return
+		}
 		writeErr(w, 502, "import failed; the file in the cloud was left unchanged")
 		return
 	}
-	defer up.Body.Close()
-	if up.StatusCode != 200 && up.StatusCode != 201 {
-		relay(w, up)
-		return
-	}
-	var out struct {
-		ID     string `json:"id"`
-		Status string `json:"status"`
-	}
-	_ = json.NewDecoder(io.LimitReader(up.Body, 64<<10)).Decode(&out)
 	status := "imported"
-	if out.Status == "duplicate" {
+	if up.Duplicate {
 		status = "duplicate"
 	}
-	_ = s.store.SetCloudImport(ctx, it.ID, status, out.ID)
-	writeJSON(w, 200, map[string]string{"status": status, "asset_id": out.ID})
+	_ = s.store.SetCloudImport(ctx, it.ID, status, up.ID)
+	writeJSON(w, 200, map[string]string{"status": status, "asset_id": up.ID})
 }
