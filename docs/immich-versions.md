@@ -67,15 +67,14 @@ the nightly waits for them (up to 2 hours).
 - `pocket-photos-immich-nightly.timer` (systemd user unit, 02:30) runs `scripts/immich-live/nightly.sh` from its
   own clone of `main` (`~/.local/share/pocket-photos-immich/src`). Results, with the exact image digests that were
   tested, go to `~/.local/state/pocket-photos-immich/candidates.json`; logs next to it.
-- A failure files a Pocket Projects issue (`scripts/immich-live/file-issue.sh`, token and team in
-  `~/.config/pocket-photos-immich/projects.env`; queued until a token is there) and sends an Apprise alert.
+- A failure sends an Apprise alert (what failed and the log); the gate then keeps the bundled Immich where it is.
 - `~/container-autoupdate/immich-gate.sh` (run by the daily updater) is the only thing that moves the bundled
   Immich: to the newest candidate that passed in the last 48 hours, never backwards, a new major only after
   `touch ~/container-autoupdate/immich-approve-<version>`. It dumps the database first and rolls database and
   images back together if the new Immich doesn't come up healthy; a failed version goes on hold.
 - To try a prerelease or any other version as the candidate:
-  `IMMICH_NIGHTLY_CANDIDATE=4.0.0-rc.0 IMMICH_TEST_STATE_DIR=/tmp/try IMMICH_ISSUE_ENV=/nonexistent scripts/immich-live/nightly.sh`
-  (a separate state dir keeps it out of the gate; the issue is only queued). The gate never takes a prerelease.
+  `IMMICH_NIGHTLY_CANDIDATE=4.0.0-rc.0 IMMICH_TEST_STATE_DIR=/tmp/try APPRISE_NOTIFY=/bin/true scripts/immich-live/nightly.sh`
+  (a separate state dir keeps it out of the gate). The gate never takes a prerelease.
 - 4.0.0-rc.0 (2026-12-06): the contract and Pocket Photos' own code pass against a fresh install.
 
 ## Moving the pin (a Pocket Photos release)

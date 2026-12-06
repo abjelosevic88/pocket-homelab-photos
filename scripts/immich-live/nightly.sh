@@ -10,7 +10,7 @@
 #     digests that were tested, goes to $STATE_DIR/candidates.json; the updater
 #     (~/container-autoupdate/immich-gate.sh) moves the bundled Immich only to a candidate
 #     that passed there.
-#  3. Any failure files a Pocket Projects issue (file-issue.sh) and sends an alert.
+#  3. Any failure sends an Apprise alert with what failed and the log.
 #
 # Settings (environment): IMMICH_PRODUCTION_ENV — the bundled install's .env, whose
 # IMMICH_SERVER_IMAGE an upgrade starts from (default: the pin); IMMICH_NIGHTLY_CANDIDATE — test
@@ -66,24 +66,9 @@ record() { # KIND VERSION RESULT SERVER ML ML_OPENVINO FROM
      "$CANDIDATES" >"$tmp" && mv "$tmp" "$CANDIDATES"
 }
 
-fail() { # KEY TITLE LINES…
-  local key="$1" title="$2" body; shift 2
-  FAILURES+=("$title")
-  body=$(mktemp)
-  {
-    echo "The nightly Immich test failed on $(hostname) at $(date '+%F %H:%M')."
-    echo
-    printf '%s\n' "$@"
-    echo
-    echo "Log: \`$LOG\` (last lines below). Rerun by hand: \`$REPO/scripts/immich-live/run.sh contract\`."
-    echo "Until this is fixed the updater keeps the bundled Immich where it is."
-    echo
-    echo '```'
-    tail -n 60 "$LOG" | sed 's/\x1b\[[0-9;]*m//g'
-    echo '```'
-  } >"$body"
-  "$HERE/file-issue.sh" "$key" "$title" "$body"
-  rm -f "$body"
+fail() { # KEY TITLE LINES… (the details are in the log)
+  FAILURES+=("$2")
+  log "FAILED: $2"
 }
 
 log "nightly Immich check from $(git -C "$REPO" rev-parse --short HEAD 2>/dev/null)"
