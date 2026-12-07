@@ -20,6 +20,8 @@ const (
 	defaultLimit = 100
 	maxLimit     = 1000
 	maxUpload    = 20 << 30
+	// how far back "recently added" looks (Immich can't sort by it)
+	recentDays = 30
 )
 
 // filter is Pocket's query as Immich 3's structured search filter.
@@ -150,9 +152,14 @@ func (l *Lib) Search(ctx context.Context, q library.Query) (*library.Page, error
 		}
 		return page, nil
 	}
+	// Immich 3 orders a search only by when photos were taken (or size, rating),
+	// not by when they reached it: "recently added" is what came in the last
+	// 30 days, newest first
 	field := "fileCreatedAt"
 	if q.Sort == "added" {
-		field = "createdAt"
+		if f, ok := body["filter"].(map[string]any); ok {
+			f["createdAt"] = map[string]any{"gte": time.Now().AddDate(0, 0, -recentDays).UTC().Format("2006-01-02T15:04:05.000Z")}
+		}
 	}
 	dir := "desc"
 	if q.Order == "asc" {
