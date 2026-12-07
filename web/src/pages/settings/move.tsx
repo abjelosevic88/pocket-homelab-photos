@@ -56,7 +56,7 @@ export function LibraryMove() {
   const sw = st.last_switch
   return (
     <Section title="Where the library lives" sub="The whole install keeps its photos in one place. You can move everything to the other kind of library; nothing is changed in the old one, and it is kept for a while so you can move back."
-      actions={<span className="row small"><StatusDot status={st.paused ? 'warn' : 'ok'} />{st.drivers.find(d => d.id === st.driver)?.name || st.driver}</span>}>
+      actions={<span className="row small"><StatusDot status={st.paused ? 'warn' : 'ok'} />{st.drivers?.find(d => d.id === st.driver)?.name || st.driver}</span>}>
       {st.paused && <div className="callout warn"><Icon name="info" size={15} /><span>Changes are paused for everyone: {st.paused_why}.</span></div>}
       {open ? <MoveProgress move={m!} reload={load} /> : <>
         {sw && sw.state === 'switched' && <AfterSwitch sw={sw} reload={load} />}

@@ -167,6 +167,7 @@ async function handle(route) {
   if (p === '/auth/status') return json({ needs_setup: false, auth_mode: 'local', authenticated: true, version, title: 'Pocket Photos', core_configured: true, oidc: true, oidc_name: 'Pocket Core', user: { id: 1, name: 'Ana Petrović', email: 'ana@example.com', username: 'ana', role: 'admin' } })
   if (p === '/connection') return json({ connected: true, via: 'core', core: true, driver: 'immich-external', public_url: 'https://immich.example.com', server_configured: true, user: { name: 'Ana Petrović', email: 'ana@example.com', quota_bytes: 500 * 1024 ** 3, used_bytes: 86.4 * 1024 ** 3 } })
   if (p === '/client-error') return json({})
+  if (p === '/library/move') return json({ driver: 'immich-external', move: null, paused: false, paused_why: '', keep_days: 30, immich_url: 'https://immich.example.com', core: true, drivers: [{ id: 'native', name: 'Pocket library' }, { id: 'immich-bundled', name: 'Immich (included)' }, { id: 'immich-external', name: 'Your own Immich' }] })
 
   // the library, in Pocket's contract (docs/library.md)
   const live = () => assets.filter(a => !a.isTrashed && a.visibility === 'timeline')
