@@ -338,7 +338,7 @@ function GalleryInner({ view }: { view: GalleryView }) {
         </div>
       ) : (assets.length > 0 || view !== 'search') && (
         <div className="gallery-tools">
-          <Segmented value={grouping} onChange={setGrouping} options={GROUPINGS} size="sm" label="Group photos" />
+          {smart ? <span className="muted small">Best matches first</span> : <Segmented value={grouping} onChange={setGrouping} options={GROUPINGS} size="sm" label="Group photos" />}
           <span className="spacer" />
           {view === 'library' && <button type="button" className="btn sm timeline-mobile-toggle" aria-controls="photo-timeline" aria-expanded={timelineOpen} onClick={() => setTimelineOpen(o => !o)}><Icon name="clock" size={14} />Timeline</button>}
           {view !== 'recent' && !smart && <Select value={order} options={[{ value: 'desc', label: 'Newest first' }, { value: 'asc', label: 'Oldest first' }]} onChange={v => { if (jumpDate) jumpToDate(''); setOrder(v) }} label="Sort photos" size="sm" className="ghost inline sort-select" width={170} />}
@@ -351,7 +351,7 @@ function GalleryInner({ view }: { view: GalleryView }) {
       {error && <div className="callout danger"><Icon name="alert" size={15} /><span className="grow">{error}</span><button type="button" className="btn sm" onClick={() => load()}>Try again</button></div>}
       {assets.length > 0 && <div className="gallery-results" aria-busy={replacing}>
         {replacing && <span className="gallery-refresh-status" role="status">Loading photos…</span>}
-        <div inert={replacing || undefined}><PhotoGrid assets={assets} grouping={grouping} selected={selected} setSelected={setSelected} selecting={selecting} onOpen={setViewer} /></div>
+        <div inert={replacing || undefined}><PhotoGrid assets={assets} grouping={smart ? 'all' : grouping} selected={selected} setSelected={setSelected} selecting={selecting} onOpen={setViewer} /></div>
       </div>}
       {loading && (!assets.length || !replacing) && <Loading label={assets.length ? 'Loading more…' : 'Loading your moments…'} />}
       {!loading && !error && !assets.length && (

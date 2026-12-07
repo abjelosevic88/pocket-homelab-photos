@@ -42,9 +42,15 @@ time: the catch-up reads the library again.
 
 `POST /api/v1/photos/search` with `match: "smart"`: the words become a vector (`/embed` with text, the last 64
 kept), compared with every photo's vector held in memory as int8 with a scale each (about 9 MB for 18,000
-photos), by a plain loop: no vector extension, no CGO. The 1,000 closest photos of the install are then
-filtered by the query's other filters and the person's access in SQLite and paged closest first. When smart
-search can't be used the same request is the metadata search.
+photos), by a plain loop: no vector extension, no CGO.
+
+CLIP's raw scores sit close together and some pictures score high for any words, so a photo's score is its
+match with the words minus its match with words that say nothing ("a photo", "a picture", …). Only photos at
+**+0.015** and up count: on 1,500 real photos a search for "dog" kept the dogs, and a search for something
+that isn't there ("a giraffe") kept 3 photos instead of the whole library. Up to 1,000 such photos are then
+filtered by the query's other filters and the person's access in SQLite, and shown best match first (not
+grouped by date). Photos whose file name, place, album, camera, description or people match the words follow
+after them. When smart search can't be used the same request is the metadata search.
 
 ## Faces
 

@@ -165,7 +165,10 @@ func TestSmartSearchRanksAndFallsBack(t *testing.T) {
 	f.images["dog-and-cat"] = vec(0, 1, 0.7)
 	f.images["cat"] = vec(1, 0, 0)
 	f.images["b-dog"] = vec(0, 1, 0)
-	f.texts["a dog"] = vec(0, 1, 0.05)
+	f.texts["a dog"] = vec(0, 1, 0.012) // the cat scores 0.012: just below the cut-off
+	for _, p := range neutralPrompts {
+		f.texts[p] = vec(7, 6, 0.1) // words that say nothing: nothing in the library looks like them
+	}
 	if n := e.svc.CatchUpML(ctx, false); n != 4 {
 		t.Fatalf("catch-up queued %d, want 4", n)
 	}
@@ -182,19 +185,26 @@ func TestSmartSearchRanksAndFallsBack(t *testing.T) {
 	if feat.Features[core.PhotoFeatureFaces].Status != core.PhotoFeatureNeedsAddon {
 		t.Fatalf("faces switched off should need switching on: %+v", feat.Features[core.PhotoFeatureFaces])
 	}
-	page, err := e.a.Search(ctx, library.Query{Text: "a dog", Match: "smart", Limit: 2})
+	page, err := e.a.Search(ctx, library.Query{Text: "a dog", Match: "smart", Limit: 1})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Items) != 2 || page.Items[0].ID != dog || page.Items[1].ID != both || page.Next == "" {
+	if len(page.Items) != 1 || page.Items[0].ID != dog || page.Next == "" {
 		t.Fatalf("first page %v next %q", ids(page), page.Next)
 	}
-	page, err = e.a.Search(ctx, library.Query{Text: "a dog", Match: "smart", Limit: 2, Cursor: page.Next})
+	page, err = e.a.Search(ctx, library.Query{Text: "a dog", Match: "smart", Limit: 1, Cursor: page.Next})
 	if err != nil {
 		t.Fatal(err)
 	}
-	if len(page.Items) != 1 || page.Items[0].ID != cat || page.Next != "" {
-		t.Fatalf("second page %v", ids(page))
+	// the cat doesn't show a dog: below the cut-off, not on any page
+	if len(page.Items) != 1 || page.Items[0].ID != both || page.Next != "" {
+		t.Fatalf("second page %v next %q", ids(page), page.Next)
+	}
+	// the metadata search's finds come after the pictures: "cat" is a file name
+	f.texts["cat"] = vec(5, 6, 0) // shows nothing in the library
+	page, _ = e.a.Search(ctx, library.Query{Text: "cat", Match: "smart"})
+	if len(page.Items) != 2 || !contains([]string{cat, both}, page.Items[0].ID) {
+		t.Fatalf("smart search for a file name: %v", ids(page))
 	}
 	_ = other
 

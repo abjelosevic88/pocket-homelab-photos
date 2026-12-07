@@ -186,7 +186,8 @@ func (l *Lib) Search(ctx context.Context, q library.Query) (*library.Page, error
 	if t := strings.TrimSpace(q.Text); t != "" && q.Match == "smart" && q.Order != "random" {
 		// without the ML add-on (off, or away now) this is the metadata search below
 		if cands, ok := l.s.smartCandidates(ctx, t, smartMax); ok {
-			return l.smartSearch(ctx, q, cands)
+			// then what the metadata search finds (a person's or a place's name), after the pictures that show it
+			return l.smartSearch(ctx, q, append(cands, l.s.metadataCandidates(ctx, t, cands)...))
 		}
 	}
 	where, args := l.where(q)
@@ -249,6 +250,34 @@ func (l *Lib) Search(ctx context.Context, q library.Query) (*library.Page, error
 		page.Items = append(page.Items, a.toAsset(q.Details, people))
 	}
 	return page, nil
+}
+
+// metadataCandidates are the photos whose file name, place, camera,
+// description, albums or people match the words (the metadata search), less
+// those already in have.
+func (s *Service) metadataCandidates(ctx context.Context, text string, have []scored) []scored {
+	expr := ftsQuery(text, "")
+	if expr == "" {
+		return nil
+	}
+	seen := make(map[string]bool, len(have))
+	for _, c := range have {
+		seen[c.id] = true
+	}
+	rows, err := s.r.QueryContext(ctx, `SELECT i.asset_id FROM native_search x JOIN native_search_ids i ON i.n = x.rowid WHERE native_search MATCH ? LIMIT ?`, expr, smartMax)
+	if err != nil {
+		return nil
+	}
+	defer rows.Close()
+	var out []scored
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil && !seen[id] {
+			seen[id] = true
+			out = append(out, scored{id: id, score: -1})
+		}
+	}
+	return out
 }
 
 // smartSearch is a page of the photos closest to the words that pass the

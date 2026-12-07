@@ -576,8 +576,9 @@ type scored struct {
 	score float32
 }
 
-// nearest are the n photos whose vectors are closest to v, closest first.
-func (x *vecIndex) nearest(v []float32, n int) []scored {
+// nearest are the n photos whose vectors are closest to v, closest first,
+// those scoring at least floor.
+func (x *vecIndex) nearest(v []float32, n int, floor float32) []scored {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	if len(v) != x.dim || len(x.ids) == 0 {
@@ -590,7 +591,9 @@ func (x *vecIndex) nearest(v []float32, n int) []scored {
 		for j, f := range v {
 			s += float32(q[j]) * f
 		}
-		out = append(out, scored{id, s * x.scale[i]})
+		if s*x.scale[i] >= floor {
+			out = append(out, scored{id, s * x.scale[i]})
+		}
 	}
 	sort.Slice(out, func(i, j int) bool { return out[i].score > out[j].score })
 	return out[:min(n, len(out))]
@@ -625,9 +628,46 @@ func (t *textVecs) put(k string, v []float32) {
 	t.m[k] = v
 }
 
-// smartCandidates are the photos of the install that look most like the
-// words, closest first; false when smart search can't be used now (off, the
-// add-on away): the caller searches the metadata instead.
+// Smart search's cut-off. CLIP's scores sit close together (a dog photo 0.25,
+// any photo 0.18–0.22 for any words), and some pictures score high for every
+// query. So a photo is scored against the words minus how it scores against
+// words that say nothing ("a photo", …): what it shows of the query beyond
+// what it shows of anything. Measured 2026-12-07 on the fixture library
+// (matches +0.018 to +0.10, the rest +0.009 or below) and on 1,500 real
+// photos (dogs down to about +0.02, cats to +0.015; "a giraffe", with no
+// giraffe there, left 3 photos at +0.015 and up). Kept: +0.015 and up.
+const smartFloor = 0.015
+
+var neutralPrompts = []string{"a photo", "a picture", "an image of something", "a photo of a thing"}
+
+// neutral is the vector of words that say nothing, per model (cached with the searches).
+func (s *Service) neutral(ctx context.Context, c ML, model string) ([]float32, error) {
+	key := model + "\x00\x00neutral"
+	if v := s.texts.get(key); v != nil {
+		return v, nil
+	}
+	var sum []float32
+	for _, p := range neutralPrompts {
+		vec, _, err := c.EmbedText(ctx, p)
+		if err != nil {
+			return nil, err
+		}
+		v := unitVec(vec)
+		if sum == nil {
+			sum = make([]float32, len(v))
+		}
+		for i := range min(len(sum), len(v)) {
+			sum[i] += v[i]
+		}
+	}
+	n := unitVec(sum)
+	s.texts.put(key, n)
+	return n, nil
+}
+
+// smartCandidates are the photos of the install that show the words, closest
+// first (only those above the cut-off); false when smart search can't be used
+// now (off, the add-on away): the caller searches the metadata instead.
 func (s *Service) smartCandidates(ctx context.Context, text string, n int) ([]scored, bool) {
 	c, model, ok := s.mlReady(ctx, jobEmbed)
 	if !ok {
@@ -647,11 +687,29 @@ func (s *Service) smartCandidates(ctx context.Context, text string, n int) ([]sc
 			return nil, false
 		}
 		v = unitVec(vec)
+		tctx, cancel = context.WithTimeout(ctx, 20*time.Second)
+		nv, err := s.neutral(tctx, c, model)
+		cancel()
+		if err != nil {
+			if errors.Is(err, mlclient.ErrUnavailable) {
+				s.markMLDown(err)
+			}
+			s.log.Warn("smart search: falling back to the metadata search", "error", err)
+			return nil, false
+		}
+		// img·(t − n) = how it scores for the words minus for words that say nothing
+		if len(nv) == len(v) {
+			adj := make([]float32, len(v))
+			for i := range v {
+				adj[i] = v[i] - nv[i]
+			}
+			v = adj
+		}
 		s.texts.put(key, v)
 	}
 	if err := s.vecLoad(ctx, model); err != nil {
 		s.log.Warn("smart search: vectors", "error", err)
 		return nil, false
 	}
-	return s.vec.nearest(v, n), true
+	return s.vec.nearest(v, n, smartFloor), true
 }
