@@ -55,7 +55,7 @@ const kvImmichAdminKey = "library:immich_admin_key" // sealed: an Immich adminis
 type moveOptions struct {
 	ImmichURL  string `json:"immich_url,omitempty"`
 	LibraryDir string `json:"library_dir,omitempty"` // a move to the Pocket library: on which disk
-	Workers   int    `json:"workers,omitempty"`
+	Workers    int    `json:"workers,omitempty"`
 }
 
 // ---- the write pause ----
