@@ -14,6 +14,7 @@ const (
 	KVLibraryDriver = "library:driver"
 	// KVLibraryImmichURL is the Immich address a move to "Immich I already run" set.
 	KVLibraryImmichURL = "library:immich_url"
+	KVLibraryDir       = "library:dir" // where the Pocket library was put (Settings → a move to it)
 	// KVLibraryFirstDriver is the driver a fresh install started with (kept so
 	// a later start with no LIBRARY_DRIVER keeps it).
 	KVLibraryFirstDriver = "library:first_driver"

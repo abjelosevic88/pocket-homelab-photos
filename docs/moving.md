@@ -28,8 +28,15 @@ compose `immich` profile only decide a fresh one, and once an install has moved 
      else `COMPOSE_PROFILES=immich` and `IMMICH_BUNDLED=auto` in `.env`);
    - *to your own Immich:* its address, and a key for every person (or Pocket Core hands them out). An Immich
      version outside the tested range is refused;
-   - *to the Pocket library:* nothing to prepare. With `IMMICH_ORIGINALS` (see the compose file) originals are read
-     from Immich's folder instead of downloaded, and hard-linked when both are inside one mount.
+   - *to the Pocket library:* pick **which disk** it goes on. Photos lists every writable disk mounted into its
+     container, with the free space; to offer another, mount it and restart, e.g.
+     `- /mnt/storage/pocket-photos:/disks/storage` (offered as `/disks/storage/pocket-library`). With
+     `IMMICH_ORIGINALS` originals are read from Immich's folder instead of downloaded; on a disk that is the same
+     mount as Immich's folder they are **hard-linked** ("No extra space"): mount Immich's folder read-write, e.g.
+     `- ${UPLOAD_LOCATION}:/disks/immich` with `IMMICH_ORIGINALS=/data=/disks/immich`, and the library goes in
+     `pocket-library` inside it. Then, when Immich is removed later, remove only Immich's own folders (`library`,
+     `upload`, `thumbs`, `encoded-video`, `profile`, `backups`), not `pocket-library`. The disk is fixed once the
+     Pocket library holds photos (it's kept in the database: `library:dir`, which wins over `LIBRARY_DIR`).
 2. **Copy.** Everyone keeps using the library. Each person's photos are copied through the library interfaces with
    their own access; every public ID is kept, so links, `pocket://` addresses, stored thumbnail URLs, Core
    attachments and Photo Lab references keep working. Copying again brings only what changed (new, changed,

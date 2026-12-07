@@ -55,6 +55,7 @@ type Server struct {
 	otherImmich atomic.Pointer[string]                 // the Immich driver a move goes to or came from
 	moves       moveState                              // a move between drivers (libmove.go)
 	diskFree    func(dir string, reported int64) int64 // tests: the free disk a move sees
+	nativeStop  context.CancelFunc                     // stops the Pocket library's jobs
 	// openLibrary replaces how a person's library is opened (tests: another driver).
 	openLibrary func(context.Context, *store.User) (library.Library, error)
 	reregister  chan struct{} // tells Pocket Core the manifest again now (the driver changed)
@@ -81,6 +82,9 @@ func (s *Server) Bootstrap(ctx context.Context) error {
 		return err
 	}
 	s.resolveDriver(ctx, n == 0)
+	if d := s.store.KV(ctx, store.KVLibraryDir); d != "" {
+		s.cfg.LibraryDir = d // chosen in Settings for a move to the Pocket library
+	}
 	s.log.Info("library", "driver", s.driver(), "mapped_ids", ids.Len())
 	if n == 0 && s.cfg.AdminEmail != "" && s.cfg.AdminPassword != "" {
 		if len(s.cfg.AdminPassword) < 8 {

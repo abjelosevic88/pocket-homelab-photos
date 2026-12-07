@@ -158,11 +158,20 @@ func (s *Server) openNative(ctx context.Context) error {
 	if err != nil {
 		return err
 	}
-	s.native = svc
+	ctx, stop := context.WithCancel(ctx)
+	s.native, s.nativeStop = svc, stop
 	svc.Start(ctx)
 	go func() {
 		<-ctx.Done()
 		svc.Close()
 	}()
 	return nil
+}
+
+// closeNative stops the Pocket library's jobs (before it is opened in another folder).
+func (s *Server) closeNative() {
+	if s.nativeStop != nil {
+		s.nativeStop()
+	}
+	s.native, s.nativeStop = nil, nil
 }

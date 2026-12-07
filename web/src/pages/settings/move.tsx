@@ -21,7 +21,9 @@ interface Plan {
   people: { email: string; ready: boolean; problem?: string; bytes: number }[]
   bytes: number; need_bytes: number; free_bytes: number; hard_links: boolean; estimate: string
   carries: { what: string; how: string }[]; immich_version?: string; addon?: Addon
+  library_dir?: string; places?: Place[]
 }
+interface Place { dir: string; mount: string; free_bytes: number; hard_links: boolean; current: boolean }
 interface Addon { addon: string; state: string; message: string }
 interface Counts { assets: number; images: number; videos: number; live_pairs: number; archived: number; trashed: number; favorites: number; located: number; albums: number; album_photos: number; album_members: number; stacks: number; stack_photos: number; people: number; named_people: number; faces: number; bytes: number }
 interface Exception { kind: string; id?: string; name?: string; reason: string }
@@ -77,9 +79,9 @@ function Choose({ status, reload }: { status: MoveStatus; reload: () => void }) 
   const [addon, setAddon] = useState<{ supported: boolean; message?: string; addon?: Addon; error?: string } | null>(null)
   const [confirm, setConfirm] = useState(false)
 
-  const check = async (d: DriverId) => {
-    setBusy(true); setErr(''); setPlan(null)
-    try { setPlan(await api.post<Plan>(`${V1}/library/move/plan`, { to: d, immich_url: d === 'immich-external' ? url : undefined })) } catch (e) { setErr(errMsg(e)) } finally { setBusy(false) }
+  const check = async (d: DriverId, dir?: string) => {
+    setBusy(true); setErr(''); if (!dir) setPlan(null)
+    try { setPlan(await api.post<Plan>(`${V1}/library/move/plan`, { to: d, immich_url: d === 'immich-external' ? url : undefined, library_dir: dir })) } catch (e) { setErr(errMsg(e)) } finally { setBusy(false) }
   }
   const pick = (d: DriverId) => {
     setTo(d); setPlan(null); setErr('')
@@ -100,7 +102,7 @@ function Choose({ status, reload }: { status: MoveStatus; reload: () => void }) 
   }
   const start = async () => {
     setConfirm(false); setBusy(true)
-    try { await api.post(`${V1}/library/move`, { to, immich_url: to === 'immich-external' ? url : undefined }); toast('The copy has started'); reload() } catch (e) { setErr(errMsg(e)) } finally { setBusy(false) }
+    try { await api.post(`${V1}/library/move`, { to, immich_url: to === 'immich-external' ? url : undefined, library_dir: to === 'native' ? plan?.library_dir : undefined }); toast('The copy has started'); reload() } catch (e) { setErr(errMsg(e)) } finally { setBusy(false) }
   }
   return (
     <div className="stack">
@@ -130,7 +132,7 @@ function Choose({ status, reload }: { status: MoveStatus; reload: () => void }) 
       </div>}
       {busy && !plan && <Spinner />}
       {err && <div className="callout danger"><Icon name="alert" size={15} /><span>{err}</span></div>}
-      {plan && <PlanView plan={plan} />}
+      {plan && <PlanView plan={plan} busy={busy} onPlace={dir => check('native', dir)} />}
       {plan && <div className="row">
         <button type="button" className="btn primary" disabled={!plan.ok || busy} onClick={() => setConfirm(true)}><Icon name="copy" size={15} />Copy the library</button>
         {!plan.ok && <span className="muted small">Fix what is listed above first.</span>}
@@ -141,9 +143,18 @@ function Choose({ status, reload }: { status: MoveStatus; reload: () => void }) 
   )
 }
 
-function PlanView({ plan }: { plan: Plan }) {
+function PlanView({ plan, busy, onPlace }: { plan: Plan; busy: boolean; onPlace: (dir: string) => void }) {
   return (
     <div className="stack">
+      {plan.places && plan.places.length > 0 && <Field label="Which disk" help={plan.places.length > 1 ? 'The disks Pocket Photos can write to. Another disk shows up here once it is mounted into the Pocket Photos container (docs/moving.md).' : 'Only one disk is mounted into Pocket Photos. Mount another into its container to offer it here (docs/moving.md).'}>
+        <div className="set-list">{plan.places.map(p => (
+          <label key={p.dir} className={`set-list-row ${p.dir === plan.library_dir ? 'current' : ''}`}>
+            <input type="radio" name="library-dir" checked={p.dir === plan.library_dir} disabled={busy} onChange={() => onPlace(p.dir)} />
+            <div className="grow"><div className="acct-name"><code>{p.dir}</code>{p.hard_links && <span className="badge accent">No extra space</span>}</div>
+              <div className="muted small">{bytes(p.free_bytes)} free{p.hard_links ? ' · Immich’s originals are hard-linked here, not copied' : ''}</div></div>
+          </label>))}
+        </div>
+      </Field>}
       {plan.problems.map(p => <div key={p} className="callout danger"><Icon name="alert" size={15} /><span>{p}</span></div>)}
       <dl className="set-dl">
         <div><dt>The library</dt><dd>{bytes(plan.bytes)} of originals, {plural(plan.people.length, 'person', 'people')}</dd></div>

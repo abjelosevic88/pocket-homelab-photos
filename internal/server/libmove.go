@@ -53,7 +53,8 @@ const kvImmichAdminKey = "library:immich_admin_key" // sealed: an Immich adminis
 
 // moveOptions are what a move needs beyond its two drivers (library_moves.options).
 type moveOptions struct {
-	ImmichURL string `json:"immich_url,omitempty"`
+	ImmichURL  string `json:"immich_url,omitempty"`
+	LibraryDir string `json:"library_dir,omitempty"` // a move to the Pocket library: on which disk
 	Workers   int    `json:"workers,omitempty"`
 }
 
@@ -197,6 +198,8 @@ type movePlan struct {
 	Estimate      string           `json:"estimate"`
 	Carries       []carryRow       `json:"carries"`
 	ImmichVersion string           `json:"immich_version,omitempty"`
+	LibraryDir    string           `json:"library_dir,omitempty"` // to the Pocket library: its folder
+	Places        []libraryPlace   `json:"places,omitempty"`      // the disks it can go on
 	Addon         *core.AddonState `json:"addon,omitempty"`
 }
 
@@ -255,9 +258,15 @@ func (s *Server) planMove(ctx context.Context, to string, o moveOptions) (*moveP
 	// the target first: is it there, and what version
 	switch to {
 	case library.DriverNative:
+		if o.LibraryDir != "" {
+			if err := s.chooseLibraryDir(ctx, o.LibraryDir); err != nil {
+				p.Problems = append(p.Problems, err.Error())
+			}
+		}
 		if err := os.MkdirAll(s.cfg.LibraryDir, 0o750); err != nil {
 			p.Problems = append(p.Problems, "the Pocket library's folder can't be made: "+err.Error())
 		}
+		p.LibraryDir, p.Places = s.cfg.LibraryDir, s.libraryPlaces()
 		p.FreeBytes = s.freeSpace(s.cfg.LibraryDir, 0)
 	case library.DriverImmichBundled:
 		if s.cfg.ImmichURL == "" {
@@ -334,7 +343,7 @@ func (s *Server) planMove(ctx context.Context, to string, o moveOptions) (*moveP
 	gb := int64(1 << 30)
 	switch to {
 	case library.DriverNative:
-		p.HardLinks = s.canHardLink()
+		p.HardLinks = s.canHardLink(s.cfg.LibraryDir)
 		if p.HardLinks {
 			p.NeedBytes = p.Bytes/10 + gb/2
 			p.Notes = append(p.Notes, "Originals are hard-linked from Immich's folder (same disk): they take no extra space.")
@@ -418,8 +427,8 @@ func (s *Server) localOriginal() func(string) string {
 	return func(p string) string { return immich.OriginalPath(p, prefix, dir) }
 }
 
-// canHardLink tries one hard link from Immich's originals into the Pocket library.
-func (s *Server) canHardLink() bool {
+// canHardLink tries one hard link from Immich's originals into a Pocket library folder.
+func (s *Server) canHardLink(libDir string) bool {
 	if s.cfg.ImmichOriginals == "" {
 		return false
 	}
@@ -438,7 +447,7 @@ func (s *Server) canHardLink() bool {
 	if sample == "" {
 		return false
 	}
-	tmp := filepath.Join(s.cfg.LibraryDir, ".incoming")
+	tmp := filepath.Join(libDir, ".incoming")
 	_ = os.MkdirAll(tmp, 0o750)
 	probe := filepath.Join(tmp, "link-probe")
 	_ = os.Remove(probe)

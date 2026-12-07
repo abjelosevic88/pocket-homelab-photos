@@ -110,6 +110,9 @@ func mustLoad() (*config.Config, *slog.Logger, *store.Store) {
 		log.Error("open database", "path", cfg.DBPath, "err", err)
 		os.Exit(1)
 	}
+	if d := st.KV(context.Background(), store.KVLibraryDir); d != "" {
+		cfg.LibraryDir = d // the disk chosen in Settings for the Pocket library
+	}
 	return cfg, log, st
 }
 

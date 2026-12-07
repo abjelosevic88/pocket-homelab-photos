@@ -52,7 +52,8 @@ services:
       # IMMICH_ORIGINALS: /data=/immich-photos
     volumes:
       - ./data:/data                    # database, secret.key, backups, the Pocket library (library/)
-      # - ${PHOTOS_FOLDER:-./photos}:/immich-photos:ro   # with IMMICH_ORIGINALS above
+      # - ${PHOTOS_FOLDER:-./photos}:/immich-photos      # with IMMICH_ORIGINALS above (read-write for hard links)
+      # - /mnt/bigdisk/pocket-photos:/disks/bigdisk      # another disk the Pocket library can be moved to (docs/moving.md)
     depends_on:
       immich-server:
         condition: service_started
