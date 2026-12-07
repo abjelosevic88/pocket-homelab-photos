@@ -10,7 +10,7 @@ Pocket Photos takes photos from phones through a **WebDAV inbox** at `BASE_URL/d
 
 ## The Pocket Photos iPhone app
 
-The app (Forgejo `Homelab/homelab-photos-app`) signs in through `/app-signin` in the system sign-in sheet (Pocket Core single sign-on or a password), with PKCE: the page's Allow button sends a one-time code to `pocketphotos://signed-in`, which the app trades at `POST /api/v1/auth/app/exchange {code, verifier}` for its own API token ("Pocket Photos app · <device>", under Account → API tokens). It asks `POST /api/v1/photos/assets/check` which photos are there already, then sends the rest to the inbox with a background upload (`PUT /dav/…`, `Authorization: Bearer`, `X-OC-Mtime`).
+The app (Forgejo `Homelab/homelab-photos-app`) signs in through `/app-signin` in the system sign-in sheet (Pocket Core single sign-on or a password), with PKCE: the page's Allow button sends a one-time code to `pocketphotos://signed-in`, which the app trades at `POST /api/v1/auth/app/exchange {code, verifier}` for its own API token ("Pocket Photos app · <device>", under Account → API tokens). It asks `POST /api/v1/photos/assets/check` which photos are there already, then sends the rest to the inbox with a background upload (`PUT /dav/…`, `Authorization: Bearer`, `X-OC-Mtime`). Files over 64 MB go as a resumable upload (`/api/v1/photos/uploads`, 32 MB pieces): after a lost connection or a pause only the missing pieces are sent again, and the file reaches the library once, when its checksum matches.
 
 ## What the inbox does
 

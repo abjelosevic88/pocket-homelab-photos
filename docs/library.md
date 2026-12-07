@@ -27,6 +27,7 @@ The types and paths are in Pocket Core's SDK, `sdk/photos.go` (copied into `thir
 | `GET /api/v1/photos/assets/{id}/original`, `/video` | The original, the playable video; byte ranges kept |
 | `GET/PUT/DELETE /api/v1/photos/assets/{id}/edits` | Non-destructive edits (`crop`, `rotate`, `mirror`) |
 | `POST /api/v1/photos/assets/check` | `{checksums: [SHA-1 hex]}` (up to 5000) → `{have: {sha1: id}}`: what the library already has (the trash too), so the phone app sends only new files. Immich: `bulk-upload-check`. |
+| `POST /api/v1/photos/uploads`, `PUT …/uploads/{id}/{n}`, `GET …/uploads/{id}` | Resumable uploads for big files: announce `{name, size, sha1, taken, path}` → `{id, chunk_size, chunks, received}` (asking again gives the pieces already there, or `{done}` when the library has it); send pieces of `chunk_size` (32 MB); the piece that completes the file has the server check the SHA-1 and add it once (`201`, `X-Photo-ID`). Pieces wait in `DATA_DIR/inbox-spool/chunked/`; unfinished uploads go after a week. |
 | `POST /api/v1/photos/stacks` | `{ids, primary_id?}`: stack edited copies on the photo they came from |
 | `POST /api/v1/photos/download` | `{ids}` → a zip |
 | `/api/v1/photos/albums…` | List, read, create, rename, delete; `POST/DELETE …/{id}/assets {ids}` → `{done, failed}` |

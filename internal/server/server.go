@@ -106,6 +106,7 @@ func (s *Server) Bootstrap(ctx context.Context) error {
 		go s.watchLoop(ctx)
 	}
 	go s.cloudLoop(ctx)
+	go s.uploadsLoop(ctx)
 	_ = s.store.PurgeSessions(ctx)
 	go func() {
 		ticker := time.NewTicker(time.Hour)
