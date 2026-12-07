@@ -447,9 +447,19 @@ func (s *Server) canHardLink(libDir string) bool {
 	if sample == "" {
 		return false
 	}
-	tmp := filepath.Join(libDir, ".incoming")
-	_ = os.MkdirAll(tmp, 0o750)
-	probe := filepath.Join(tmp, "link-probe")
+	// in the library's folder, or the nearest one there is (nothing is made for a disk only offered)
+	at := libDir
+	for {
+		if st, err := os.Stat(at); err == nil && st.IsDir() {
+			break
+		}
+		up := filepath.Dir(at)
+		if up == at {
+			return false
+		}
+		at = up
+	}
+	probe := filepath.Join(at, fmt.Sprintf(".pocket-photos-link-probe-%d", os.Getpid()))
 	_ = os.Remove(probe)
 	if os.Link(sample, probe) != nil {
 		return false
