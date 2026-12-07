@@ -120,6 +120,7 @@ func (s *Service) RunPending(ctx context.Context) error {
 			}
 		}
 		if !did {
+			s.scanDuplicates(ctx)
 			return nil
 		}
 	}

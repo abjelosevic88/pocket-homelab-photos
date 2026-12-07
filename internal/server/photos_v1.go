@@ -66,6 +66,13 @@ func (s *Server) photosRoutes(r chi.Router) {
 	r.Patch("/photos/people/{id}", s.handleLibRenamePerson)
 	r.Post("/photos/people/{id}/merge", s.handleLibMergePeople)
 	r.Get("/photos/people/{id}/thumbnail", s.handleLibPersonThumb)
+	r.Post("/photos/people", s.handleLibCreatePerson)
+	r.Get("/photos/assets/{id}/faces", s.handleLibAssetFaces)
+	r.Post("/photos/assets/{id}/faces", s.handleLibAddFace)
+	r.Patch("/photos/faces/{id}", s.handleLibSetFace)
+	r.Delete("/photos/faces/{id}", s.handleLibRemoveFace)
+	r.Get("/photos/duplicates", s.handleLibDuplicates)
+	r.Post("/photos/duplicates/{id}/resolve", s.handleLibResolveDuplicates)
 
 	r.Get("/photos/shared-links", s.handleLibLinks)
 	r.Post("/photos/shared-links", s.handleLibCreateLink)
@@ -765,7 +772,8 @@ func (s *Server) handleLibRenamePerson(w http.ResponseWriter, r *http.Request) {
 	}
 	// {"name"}, {"hidden"}, {"birth_date"} or more at once
 	var in library.PersonPatch
-	if err := decode(r, &in); err != nil || (in.Name != nil && len(*in.Name) > 200) || (in.BirthDate != nil && *in.BirthDate != "" && !dateRe.MatchString(*in.BirthDate)) {
+	if err := decode(r, &in); err != nil || (in.Name != nil && len(*in.Name) > 200) || (in.BirthDate != nil && *in.BirthDate != "" && !dateRe.MatchString(*in.BirthDate)) ||
+		(in.CoverAssetID != nil && !assetIDRe.MatchString(*in.CoverAssetID)) {
 		writeErr(w, 400, "invalid person")
 		return
 	}
@@ -775,7 +783,7 @@ func (s *Server) handleLibRenamePerson(w http.ResponseWriter, r *http.Request) {
 	}
 	var v *library.Person
 	var err error
-	if in.Hidden == nil && in.BirthDate == nil && in.Name != nil {
+	if in.Hidden == nil && in.BirthDate == nil && in.CoverAssetID == nil && in.Name != nil {
 		v, err = l.RenamePerson(r.Context(), id, strings.TrimSpace(*in.Name))
 	} else if pe, ok := l.(library.PeopleEditor); ok {
 		v, err = pe.UpdatePerson(r.Context(), id, in)

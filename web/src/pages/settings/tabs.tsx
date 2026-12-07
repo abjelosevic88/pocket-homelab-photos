@@ -2,12 +2,13 @@ import React, { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, clouds as cloudApi, V1 } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
-import type { CloudAccount, Inbox, LibraryStatus, MLStatus, User } from '../../lib/types'
+import type { CloudAccount, Inbox, LibraryStatus, MLSettings, MLStatus, User } from '../../lib/types'
 import { cloudCounts, cloudKind, cloudStatus } from '../../lib/clouds'
 import { AddCloud } from '../../components/AddCloud'
 import { SOURCES } from '../../lib/nav'
 import { bytes, plural } from '../../lib/photos'
 import { Icon } from '../../components/icons'
+import { Select } from '../../components/Select'
 import { LibraryMove } from './move'
 import { Avatar, Confirm, CopyField, Field, Modal, NeedsCore, Segmented, SettingRow, Spinner, Switch, errMsg, useToast } from '../../components/ui'
 
@@ -169,9 +170,15 @@ const ML_FEATURES = [
   { key: 'smart_search' as const, job: 'embed', title: 'Smart search', help: 'Find photos by what is in them: “a red car”, “birthday cake”.' },
   { key: 'faces' as const, job: 'faces', title: 'Faces', help: 'Finds faces in new photos and puts them on the right person; people moved in from Immich are recognised again.' },
   { key: 'ocr' as const, job: 'ocr', title: 'Text in photos', help: 'Reads signs, receipts and documents, so you can search the words in them.' },
+  { key: 'duplicates' as const, job: 'duplicates', title: 'Duplicates', help: 'Finds photos that look the same (a copy saved twice, a photo sent back over a chat), to keep one. Uses the same reading of each photo as smart search.' },
 ]
 
-/** The ML add-on: smart search, faces and text in photos, each switched on by itself. */
+const CUTOFFS = [{ value: 0.008, label: 'More results' }, { value: 0.015, label: 'Balanced' }, { value: 0.025, label: 'Only clear matches' }]
+const FACE_MATCH = [{ value: 0.4, label: 'Looser' }, { value: 0.45, label: 'Balanced' }, { value: 0.52, label: 'Stricter' }]
+const DUP_MATCH = [{ value: 0.96, label: 'Very alike' }, { value: 0.98, label: 'Nearly identical' }, { value: 0.995, label: 'Identical' }]
+const nearest = <T extends { value: number }>(opts: T[], v: number) => opts.reduce((a, b) => (Math.abs(b.value - v) < Math.abs(a.value - v) ? b : a)).value
+
+/** The ML add-on: smart search, faces, text in photos and duplicates, each switched on by itself, and how they are tuned. */
 function MLAddon({ admin }: { admin: boolean }) {
   const { toast } = useToast()
   const [st, setSt] = useState<MLStatus | null>(null)
@@ -184,38 +191,72 @@ function MLAddon({ admin }: { admin: boolean }) {
     return () => { live = false; window.clearInterval(t) }
   }, [])
   if (!st) return null
-  const switchTo = async (key: 'smart_search' | 'faces' | 'ocr', on: boolean) => {
+  const save = async (v: Partial<MLSettings>, ok: string) => {
     setBusy(true)
-    try { setSt(await api.put<MLStatus>(`${V1}/library/ml`, { [key]: on })); toast(on ? 'Switched on: your library is read in the background' : 'Switched off') } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
+    try { setSt(await api.put<MLStatus>(`${V1}/library/ml`, v)); toast(ok) } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
+  const switchTo = (key: 'smart_search' | 'faces' | 'ocr' | 'duplicates', on: boolean) =>
+    save({ [key]: on }, on ? 'Switched on: your library is read in the background' : 'Switched off')
   const scan = async () => {
     setBusy(true)
     try { const r = await api.post<{ queued: number; status: MLStatus }>(`${V1}/library/ml/scan`, { retry_failed: true }); setSt(r.status); toast(r.queued ? `${plural(r.queued, 'photo')} to read` : 'Nothing is missing') } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
+  const regroup = async () => {
+    setBusy(true)
+    try { const r = await api.post<{ faces: number; status: MLStatus }>(`${V1}/library/ml/regroup`, {}); setSt(r.status); toast(r.faces ? `${plural(r.faces, 'face')} on nobody looked at again` : 'No faces are on nobody') } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
+  }
   const p = st.progress
+  const sw = st.switches
   const failed = p ? Object.values(p.failed).reduce((a, b) => a + b, 0) : 0
   const dot: 'ok' | 'warn' | 'off' | 'error' = !st.configured ? 'off' : !st.answering ? 'error' : failed ? 'warn' : 'ok'
+  const multi = st.addon?.multilingual
+  const device = st.addon?.embed?.device
+  const can = admin && st.configured && !busy
   return (
     <Section title="Smart search, faces and text" sub="The ML add-on reads your photos on this server, nothing leaves it. Each part can be switched on by itself; without it, search finds photos by name, place, album and people."
       actions={<span className="row small"><StatusDot status={dot} />{!st.configured ? 'Not installed' : st.answering ? 'Answering' : 'Not answering'}</span>}>
       <div className="stack">
-        {!st.configured && <div className="callout info"><Icon name="info" size={15} /><span>The ML add-on isn't installed. Start it with the <code>ml</code> compose profile (<code>COMPOSE_PROFILES=ml</code>), or set <code>ML_URL</code> to where it runs. It needs about 1.5 GB of memory.</span></div>}
+        {!st.configured && <div className="callout info"><Icon name="info" size={15} /><span>The ML add-on isn't installed. Start it with the <code>ml</code> compose profile (<code>COMPOSE_PROFILES=ml</code>), or set <code>ML_URL</code> to where it runs. It needs about 1.5 GB of memory while it works, and gives it back when idle.</span></div>}
         {st.configured && !st.answering && <div className="callout warn"><Icon name="alert" size={15} /><span>The ML add-on isn't answering{st.url ? <> at <code>{st.url}</code></> : null}. Browsing works; search uses names, places and people until it is back, and new photos are read then.</span></div>}
         {ML_FEATURES.map(f => {
-          const a = st.addon?.[f.job as 'embed' | 'faces' | 'ocr']
+          const a = f.job === 'duplicates' ? st.addon?.embed : st.addon?.[f.job as 'embed' | 'faces' | 'ocr']
           const done = p?.done[f.job] || 0
           const total = f.key === 'ocr' ? undefined : p?.photos
           const queued = p?.queued[f.job] || 0
           const fail = p?.failed[f.job] || 0
-          const on = st.switches[f.key]
-          const note = !st.configured ? '' : !on ? 'Off' : a && a.state !== 'ready' ? (a.state === 'loading' ? 'Starting…' : a.state === 'off' ? 'Not loaded in the add-on (ML_FEATURES)' : `Couldn't load: ${a.error || a.state}`) : queued ? `Reading: ${done.toLocaleString()} done, ${queued.toLocaleString()} to go` : `${done.toLocaleString()}${total ? ` of ${total.toLocaleString()}` : ''} photos read`
+          const on = sw[f.key]
+          const note = !st.configured ? '' : !on ? 'Off' : a && a.state !== 'ready' ? (a.state === 'loading' ? 'Starting…' : a.state === 'off' ? 'Not loaded in the add-on (ML_FEATURES)' : `Couldn't load: ${a.error || a.state}`) : queued ? `Reading: ${done.toLocaleString()} done, ${queued.toLocaleString()} to go` : `${done.toLocaleString()}${total ? ` of ${total.toLocaleString()}` : ''} photos ${f.key === 'duplicates' ? 'checked' : 'read'}`
+          const extra = f.key === 'faces' && on && p ? ` · ${plural(p.people, 'person', 'people')}` : f.key === 'duplicates' && on && p?.duplicates ? ` · ${plural(p.duplicates, 'photo')} with a look-alike` : ''
           return (
-            <SettingRow key={f.key} title={f.title} help={<>{f.help}{note && <><br /><span className="muted">{note}{fail ? ` · ${plural(fail, 'photo')} failed` : ''}{f.key === 'faces' && on && p ? ` · ${plural(p.people, 'person', 'people')}` : ''}</span></>}</>}>
-              <Switch checked={on} disabled={!admin || busy || !st.configured} onChange={v => switchTo(f.key, v)} label={f.title} />
+            <SettingRow key={f.key} title={f.title} help={<>{f.help}{note && <><br /><span className="muted">{note}{fail ? ` · ${plural(fail, 'photo')} failed` : ''}{extra}</span></>}{f.key === 'duplicates' && on && <> <Link to="/duplicates">Review duplicates</Link></>}</>}>
+              <Switch checked={on} disabled={!can} onChange={v => switchTo(f.key, v)} label={f.title} />
             </SettingRow>
           )
         })}
         {admin && st.configured && <div className="row"><button type="button" className="btn sm" disabled={busy || !st.answering} onClick={scan}><Icon name="refresh" size={14} />Scan for missing{failed ? ' and failed' : ''}</button><span className="muted small">Reads every photo a switched-on part hasn't read yet. It also runs by itself when the add-on comes back.</span></div>}
+
+        {admin && st.configured && <>
+          <h3 className="settings-sub">Tuning</h3>
+          <SettingRow title="Search language" help={<>English is a little sharper. “Many languages” understands searches in 50+ languages, Serbian and Croatian among them (“vodopad”, “more”, “bicikl”); the photos don't need reading again.{sw.search_language === 'multilingual' && multi && multi.state !== 'ready' && <><br /><span className="muted">{multi.state === 'loading' ? 'Fetching the language model (about 540 MB)… English searches work meanwhile.' : multi.state === 'failed' ? `The language model couldn't load: ${multi.error || ''}` : 'The language model is fetched at the first search.'}</span></>}</>} stack>
+            <Segmented size="sm" label="Search language" value={sw.search_language} onChange={v => save({ search_language: v }, v === 'multilingual' ? 'Searching in many languages' : 'Searching in English')}
+              options={[{ value: 'english' as const, label: 'English', disabled: !can }, { value: 'multilingual' as const, label: 'Many languages', disabled: !can }]} />
+          </SettingRow>
+          <SettingRow title="Smart search results" help={`How sure a photo has to be to show up. “More results” finds more, with more photos that don't fit; “Only clear matches” shows fewer. Now ${sw.search_cutoff.toFixed(3)} (default ${st.defaults.search_cutoff.toFixed(3)}).`} stack>
+            <Segmented size="sm" label="Smart search results" value={nearest(CUTOFFS, sw.search_cutoff)} options={CUTOFFS.map(o => ({ ...o, disabled: !can }))} onChange={v => save({ search_cutoff: v }, 'Saved: the next search uses it')} />
+          </SettingRow>
+          <SettingRow title="Recognising faces" help={`How alike a new face has to be to someone's faces to go on them. Stricter puts fewer faces on the wrong person and leaves more on nobody. Now ${sw.face_match.toFixed(2)} (default ${st.defaults.face_match.toFixed(2)}). Faces from now on use it; “Group again” applies it to the faces on nobody.`} stack>
+            <div className="row wrap">
+              <Segmented size="sm" label="Recognising faces" value={nearest(FACE_MATCH, sw.face_match)} options={FACE_MATCH.map(o => ({ ...o, disabled: !can }))} onChange={v => save({ face_match: v }, 'Saved')} />
+              <Select size="sm" label="Faces for a new person" value={sw.face_min_group} disabled={!can} onChange={v => save({ face_min_group: v }, 'Saved')}
+                options={[2, 3, 4, 5, 6, 8, 10].map(n => ({ value: n, label: `New person from ${n} alike faces` }))} />
+              <button type="button" className="btn sm" disabled={!can || !sw.faces} onClick={regroup}><Icon name="users" size={14} />Group again</button>
+            </div>
+          </SettingRow>
+          <SettingRow title="Duplicates" help={`How alike two photos have to be. “Identical” only finds the same picture saved twice; “Very alike” also finds shots taken a second apart. Changing it checks the library again (groups you kept come back). Now ${sw.duplicate_match.toFixed(3)} (default ${st.defaults.duplicate_match.toFixed(3)}).`} stack>
+            <Segmented size="sm" label="Duplicates" value={nearest(DUP_MATCH, sw.duplicate_match)} options={DUP_MATCH.map(o => ({ ...o, disabled: !can || !sw.duplicates }))} onChange={v => save({ duplicate_match: v }, 'Saved: the library is checked again')} />
+          </SettingRow>
+          {st.answering && <p className="muted small">The add-on{st.version ? ` ${st.version}` : ''} runs smart search on the {device === 'gpu' ? 'GPU' : 'CPU'}, and lets a model go after a few minutes unused to give its memory back.</p>}
+        </>}
       </div>
     </Section>
   )

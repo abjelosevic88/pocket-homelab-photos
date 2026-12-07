@@ -6,7 +6,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
+	"image/jpeg"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -20,6 +20,7 @@ import (
 
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/config"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/immichcontract"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/library/librarytest"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/mover"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/store"
@@ -73,14 +74,17 @@ func TestLiveImmich(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	cfg := &config.Config{DataDir: dir, ImmichURL: base, ImmichPublicURL: base, ImmichBundled: "true", AuthMode: "local", SessionTTL: time.Hour, BaseURL: "https://photos.example"}
+	cfg := &config.Config{DataDir: dir, ImmichURL: base, ImmichPublicURL: base, ImmichBundled: "true", LibraryDriver: library.DriverImmichBundled, AuthMode: "local", SessionTTL: time.Hour, BaseURL: "https://photos.example"}
 	s := New(cfg, db, log, nil)
-	if err := s.Bootstrap(ctx); err != nil {
+	// ---- bundled account setup: the administrator the contract made is Pocket's ----
+	// stored before Bootstrap: its bundledLoop would otherwise make (and keep) a password of its own
+	if err := s.loadSecretKey(); err != nil {
 		t.Fatal(err)
 	}
-
-	// ---- bundled account setup: the administrator the contract made is Pocket's ----
 	if err := s.sealKV(ctx, kvBundledAdmin, st.Vars["adminPassword"]); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.Bootstrap(ctx); err != nil {
 		t.Fatal(err)
 	}
 	if err := s.setupBundled(ctx); err != nil {
@@ -219,7 +223,7 @@ func TestLiveImmich(t *testing.T) {
 	rec := httptest.NewRecorder()
 	s.Router().ServeHTTP(rec, r)
 	if rec.Code != 206 || rec.Body.Len() != 100 || !strings.HasPrefix(rec.Header().Get("Content-Range"), "bytes 0-99/") {
-		t.Fatalf("original with a range: %d, %d bytes, %q", rec.Code, rec.Body.Len(), rec.Header().Get("Content-Range"))
+		t.Fatalf("original with a range: %d, %d bytes, %q %s", rec.Code, rec.Body.Len(), rec.Header().Get("Content-Range"), rec.Body.String())
 	}
 	// thumbnails are made in the background after an upload: give Immich a little time
 	for _, size := range []string{"thumbnail", "preview", "fullsize"} {
@@ -276,6 +280,99 @@ func TestLiveImmich(t *testing.T) {
 			})
 		})
 	}
+
+	// ---- faces by hand and duplicates, through Pocket's routes ----
+	t.Run("faces and duplicates", func(t *testing.T) {
+		mk := func(name string) string {
+			w := request(s, "POST", "/api/v1/photos/people", map[string]any{"name": name}, ck1)
+			if w.Code != 201 {
+				t.Fatalf("make %s: %d %s", name, w.Code, w.Body)
+			}
+			var p library.Person
+			_ = json.Unmarshal(w.Body.Bytes(), &p)
+			return p.ID
+		}
+		ana, bo := mk("Ana Live"), mk("Bo Live")
+		w := request(s, "POST", "/api/v1/photos/assets/"+id+"/faces", map[string]any{"box": []float64{0.3, 0.2, 0.5, 0.5}, "person_id": ana}, ck1)
+		if w.Code != 201 {
+			t.Fatalf("add a face: %d %s", w.Code, w.Body)
+		}
+		var drawn library.Face
+		_ = json.Unmarshal(w.Body.Bytes(), &drawn)
+		if drawn.ID == "" || drawn.PersonID != ana || drawn.Box[0] < 0.25 || drawn.Box[0] > 0.35 {
+			t.Fatalf("the face drawn: %+v", drawn)
+		}
+		w = request(s, "GET", "/api/v1/photos/assets/"+id+"/faces", nil, ck1)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), drawn.ID) {
+			t.Fatalf("faces: %d %s", w.Code, w.Body)
+		}
+		w = request(s, "PATCH", "/api/v1/photos/faces/"+drawn.ID, map[string]any{"person_id": bo}, ck1)
+		if w.Code != 200 || !strings.Contains(w.Body.String(), bo) {
+			t.Fatalf("move the face %q: %d %s", drawn.ID, w.Code, w.Body)
+		}
+		if w = request(s, "PATCH", "/api/v1/photos/faces/"+drawn.ID, map[string]any{"person_id": ""}, ck1); w.Code != 501 && w.Code != 400 {
+			t.Fatalf("nobody on Immich: %d %s, want not supported", w.Code, w.Body)
+		}
+		if w = request(s, "PATCH", "/api/v1/photos/people/"+bo, map[string]any{"cover_asset_id": id}, ck1); w.Code != 200 {
+			t.Fatalf("cover: %d %s", w.Code, w.Body)
+		}
+		if w = request(s, "DELETE", "/api/v1/photos/faces/"+drawn.ID, nil, ck1); w.Code != 204 {
+			t.Fatalf("remove the face: %d %s", w.Code, w.Body)
+		}
+		w = request(s, "GET", "/api/v1/photos/assets/"+id+"/faces", nil, ck1)
+		if w.Code != 200 || strings.Contains(w.Body.String(), drawn.ID) {
+			t.Fatalf("the removed face is still there: %d %s", w.Code, w.Body)
+		}
+		// the second person never sees the first's faces
+		if w = request(s, "GET", "/api/v1/photos/assets/"+id+"/faces", nil, ck2); w.Code == 200 && strings.Contains(w.Body.String(), "Live") {
+			t.Fatalf("the second person sees the first's faces: %s", w.Body)
+		}
+
+		// duplicates: the lake saved again at a lower quality is found by Immich's duplicate detection
+		data, _ := fs.ReadFile(media, "lake.jpg")
+		img, err := jpeg.Decode(bytes.NewReader(data))
+		if err != nil {
+			t.Fatal(err)
+		}
+		var buf bytes.Buffer
+		_ = jpeg.Encode(&buf, img, &jpeg.Options{Quality: 70})
+		when := time.Date(2024, 6, 14, 18, 20, 5, 0, time.UTC)
+		cp, err := lib1.Upload(ctx, library.Upload{Name: "lake-copy.jpg", Body: bytes.NewReader(buf.Bytes()), Taken: when, Modified: when})
+		if err != nil || cp.Duplicate {
+			t.Fatalf("upload the copy: %+v %v", cp, err)
+		}
+		var groups struct {
+			Items []library.DuplicateGroup `json:"items"`
+		}
+		for deadline := time.Now().Add(5 * time.Minute); time.Now().Before(deadline); time.Sleep(5 * time.Second) {
+			w = request(s, "GET", "/api/v1/photos/duplicates", nil, ck1)
+			if w.Code != 200 {
+				t.Fatalf("duplicates: %d %s", w.Code, w.Body)
+			}
+			_ = json.Unmarshal(w.Body.Bytes(), &groups)
+			if len(groups.Items) > 0 {
+				break
+			}
+		}
+		if len(groups.Items) == 0 {
+			t.Skip("Immich didn't find the copy within 5 minutes (its machine learning may still be loading)")
+		}
+		g := groups.Items[0]
+		if len(g.Assets) != 2 || !containsAsset(g.Assets, id) || !containsAsset(g.Assets, cp.ID) {
+			t.Fatalf("the group: %+v", g)
+		}
+		w = request(s, "POST", "/api/v1/photos/duplicates/"+g.ID+"/resolve", map[string]any{"keep": []string{id}, "trash": []string{cp.ID}}, ck1)
+		if w.Code != 200 {
+			t.Fatalf("resolve: %d %s", w.Code, w.Body)
+		}
+		if a, err := lib1.Asset(ctx, cp.ID); err != nil || !a.Trashed {
+			t.Fatalf("the copy isn't in the trash: %+v %v", a, err)
+		}
+		if a, err := lib1.Asset(ctx, id); err != nil || a.Trashed {
+			t.Fatalf("the photo kept: %+v %v", a, err)
+		}
+		_ = lib1.Trash(ctx, []string{cp.ID}, true)
+	})
 
 	// ---- a dry-run move of the first person's Immich library into a Pocket library ----
 	t.Run("dry-run move", func(t *testing.T) {

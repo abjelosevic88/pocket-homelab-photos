@@ -40,28 +40,74 @@ var mlJobs = []string{jobEmbed, jobFaces, jobOCR}
 type ML interface {
 	Health(ctx context.Context) (*mlclient.Health, error)
 	EmbedImage(ctx context.Context, jpeg []byte) ([]float32, string, error)
-	EmbedText(ctx context.Context, text string) ([]float32, string, error)
+	EmbedText(ctx context.Context, text, language string) ([]float32, string, error)
 	Faces(ctx context.Context, jpeg []byte, boxes []mlclient.Box) (*mlclient.FacesResult, error)
 	OCR(ctx context.Context, jpeg []byte) (*mlclient.OCRResult, error)
 }
 
-// MLSwitches are the features the admin switched on (Settings → Your photo library).
+// MLSwitches are the features the admin switched on and how they are tuned
+// (Settings → Your photo library). A zero number is the default.
 type MLSwitches struct {
 	SmartSearch bool `json:"smart_search"`
 	Faces       bool `json:"faces"`
 	OCR         bool `json:"ocr"`
+	Duplicates  bool `json:"duplicates"` // photos that look the same (from smart search's picture vectors)
+
+	SearchLanguage string  `json:"search_language,omitempty"` // english (default) | multilingual
+	SearchCutoff   float64 `json:"search_cutoff,omitempty"`   // smart search keeps photos scoring this much and up (smartFloor)
+	FaceMatch      float64 `json:"face_match,omitempty"`      // how alike two faces are to be the same person (faceMatch)
+	FaceMinGroup   int     `json:"face_min_group,omitempty"`  // alike unknown faces that make a new person (faceMinGroup)
+	DuplicateMatch float64 `json:"duplicate_match,omitempty"` // how alike two photos are to be duplicates (dupMatch)
 }
 
+// Defaults and the ranges the settings may take.
+const (
+	DefaultSearchCutoff   = smartFloor
+	DefaultFaceMatch      = faceMatch
+	DefaultFaceMinGroup   = faceMinGroup
+	DefaultDuplicateMatch = dupMatch
+)
+
+// Normalized is the settings with defaults in place of zeros and numbers kept in range.
+func (w MLSwitches) Normalized() MLSwitches {
+	clamp := func(v, def, lo, hi float64) float64 {
+		if v == 0 {
+			return def
+		}
+		return math.Min(hi, math.Max(lo, v))
+	}
+	w.SearchCutoff = clamp(w.SearchCutoff, smartFloor, 0.005, 0.04)
+	w.FaceMatch = clamp(w.FaceMatch, faceMatch, 0.3, 0.7)
+	w.DuplicateMatch = clamp(w.DuplicateMatch, dupMatch, 0.95, 0.999)
+	if w.FaceMinGroup == 0 {
+		w.FaceMinGroup = faceMinGroup
+	}
+	w.FaceMinGroup = min(10, max(2, w.FaceMinGroup))
+	if w.SearchLanguage != mlclient.AnyLanguage {
+		w.SearchLanguage = mlclient.English
+	}
+	return w
+}
+
+// on says whether a job runs: pictures are read for smart search and for duplicates.
 func (w MLSwitches) on(job string) bool {
 	switch job {
 	case jobEmbed:
-		return w.SmartSearch
+		return w.SmartSearch || w.Duplicates
 	case jobFaces:
 		return w.Faces
 	case jobOCR:
 		return w.OCR
 	}
 	return false
+}
+
+// shown says whether a feature is on as the person sees it.
+func (w MLSwitches) shown(job string) bool {
+	if job == jobEmbed {
+		return w.SmartSearch
+	}
+	return w.on(job)
 }
 
 // mlState is the add-on as last seen.
@@ -96,9 +142,9 @@ func (s *Service) MLSwitchesNow() MLSwitches {
 	f := s.ml.switches
 	s.ml.mu.Unlock()
 	if f == nil {
-		return MLSwitches{}
+		return MLSwitches{}.Normalized()
 	}
-	return f()
+	return f().Normalized()
 }
 
 // MLHealth is the add-on's state, asked again when older than 15 s (force: now).
@@ -234,6 +280,9 @@ func (s *Service) CatchUpML(ctx context.Context, retryFailed bool) int {
 	if queued > 0 {
 		s.Kick()
 	}
+	if s.MLSwitchesNow().Duplicates {
+		go s.scanDuplicates(context.WithoutCancel(ctx))
+	}
 	return queued
 }
 
@@ -317,6 +366,11 @@ func (s *Service) doML(ctx context.Context, job string, a *row) error {
 			return err
 		}
 		s.vec.put(m, a.ID, vec)
+		if sw := s.MLSwitchesNow(); sw.Duplicates {
+			if err := s.checkDuplicates(ctx, a.Owner, a.ID, m, vec, sw.DuplicateMatch); err != nil {
+				s.log.Warn("duplicates", "asset", a.ID, "error", err)
+			}
+		}
 		return s.mlDone(ctx, a.ID, job, m)
 	case jobOCR:
 		r, err := c.OCR(ctx, img)
@@ -346,12 +400,13 @@ func (s *Service) mlDone(ctx context.Context, id, job, model string) error {
 
 // MLProgress is how far each feature is through the library.
 type MLProgress struct {
-	Photos int            `json:"photos"` // photos it reads (videos too, but not for text)
-	Done   map[string]int `json:"done"`
-	Queued map[string]int `json:"queued"`
-	Failed map[string]int `json:"failed"`
-	People int            `json:"people"`
-	Faces  int            `json:"faces"`
+	Photos     int            `json:"photos"` // photos it reads (videos too, but not for text)
+	Done       map[string]int `json:"done"`
+	Queued     map[string]int `json:"queued"`
+	Failed     map[string]int `json:"failed"`
+	People     int            `json:"people"`
+	Faces      int            `json:"faces"`
+	Duplicates int            `json:"duplicates"` // photos in a group of duplicates
 }
 
 // MLProgress counts the work done and to do.
@@ -390,6 +445,7 @@ func (s *Service) MLProgress(ctx context.Context) (MLProgress, error) {
 	rows.Close()
 	_ = s.qr(ctx, `SELECT COUNT(1) FROM native_people`).Scan(&p.People)
 	_ = s.qr(ctx, `SELECT COUNT(1) FROM native_faces`).Scan(&p.Faces)
+	_ = s.qr(ctx, `SELECT COUNT(1) FROM native_duplicates d JOIN native_assets a ON a.id=d.asset_id WHERE a.trashed_at IS NULL`).Scan(&p.Duplicates)
 	return p, nil
 }
 
@@ -406,7 +462,7 @@ func (s *Service) mlFeature(ctx context.Context, job string) library.Feature {
 	if !s.MLConfigured() {
 		return library.Feature{Status: core.PhotoFeatureNeedsAddon, Reason: what + " needs the ML add-on" + fallback}
 	}
-	if !s.MLSwitchesNow().on(job) {
+	if !s.MLSwitchesNow().shown(job) {
 		return library.Feature{Status: core.PhotoFeatureNeedsAddon, Reason: what + " is switched off in Settings → Your photo library" + fallback}
 	}
 	h, err := s.MLHealth(ctx, false)
@@ -640,15 +696,15 @@ const smartFloor = 0.015
 
 var neutralPrompts = []string{"a photo", "a picture", "an image of something", "a photo of a thing"}
 
-// neutral is the vector of words that say nothing, per model (cached with the searches).
-func (s *Service) neutral(ctx context.Context, c ML, model string) ([]float32, error) {
-	key := model + "\x00\x00neutral"
+// neutral is the vector of words that say nothing, per model and language (cached with the searches).
+func (s *Service) neutral(ctx context.Context, c ML, model, lang string) ([]float32, error) {
+	key := model + "\x00" + lang + "\x00\x00neutral"
 	if v := s.texts.get(key); v != nil {
 		return v, nil
 	}
 	var sum []float32
 	for _, p := range neutralPrompts {
-		vec, _, err := c.EmbedText(ctx, p)
+		vec, _, err := c.EmbedText(ctx, p, lang)
 		if err != nil {
 			return nil, err
 		}
@@ -667,35 +723,45 @@ func (s *Service) neutral(ctx context.Context, c ML, model string) ([]float32, e
 
 // smartCandidates are the photos of the install that show the words, closest
 // first (only those above the cut-off); false when smart search can't be used
-// now (off, the add-on away): the caller searches the metadata instead.
+// now (off, the add-on away, the other languages' model still loading): the
+// caller searches the metadata instead.
 func (s *Service) smartCandidates(ctx context.Context, text string, n int) ([]scored, bool) {
+	sw := s.MLSwitchesNow()
+	if !sw.SmartSearch {
+		return nil, false
+	}
 	c, model, ok := s.mlReady(ctx, jobEmbed)
 	if !ok {
 		return nil, false
 	}
-	key := model + "\x00" + strings.ToLower(strings.TrimSpace(text))
+	lang := sw.SearchLanguage
+	key := model + "\x00" + lang + "\x00" + strings.ToLower(strings.TrimSpace(text))
 	v := s.texts.get(key)
 	if v == nil {
+		fail := func(err error) ([]scored, bool) {
+			switch {
+			case errors.Is(err, mlclient.ErrLoading):
+				s.log.Info("smart search: the add-on is loading the model for other languages; the metadata search answers meanwhile")
+			case errors.Is(err, mlclient.ErrUnavailable):
+				s.markMLDown(err)
+				s.log.Warn("smart search: falling back to the metadata search", "error", err)
+			default:
+				s.log.Warn("smart search: falling back to the metadata search", "error", err)
+			}
+			return nil, false
+		}
 		tctx, cancel := context.WithTimeout(ctx, 20*time.Second)
-		vec, _, err := c.EmbedText(tctx, text)
+		vec, _, err := c.EmbedText(tctx, text, lang)
 		cancel()
 		if err != nil {
-			if errors.Is(err, mlclient.ErrUnavailable) {
-				s.markMLDown(err)
-			}
-			s.log.Warn("smart search: falling back to the metadata search", "error", err)
-			return nil, false
+			return fail(err)
 		}
 		v = unitVec(vec)
 		tctx, cancel = context.WithTimeout(ctx, 20*time.Second)
-		nv, err := s.neutral(tctx, c, model)
+		nv, err := s.neutral(tctx, c, model, lang)
 		cancel()
 		if err != nil {
-			if errors.Is(err, mlclient.ErrUnavailable) {
-				s.markMLDown(err)
-			}
-			s.log.Warn("smart search: falling back to the metadata search", "error", err)
-			return nil, false
+			return fail(err)
 		}
 		// img·(t − n) = how it scores for the words minus for words that say nothing
 		if len(nv) == len(v) {
@@ -711,5 +777,16 @@ func (s *Service) smartCandidates(ctx context.Context, text string, n int) ([]sc
 		s.log.Warn("smart search: vectors", "error", err)
 		return nil, false
 	}
-	return s.vec.nearest(v, n, smartFloor), true
+	return s.vec.nearest(v, n, float32(sw.SearchCutoff)), true
+}
+
+// WarmLanguage asks the add-on for the other languages' model now (it is
+// fetched and loaded on first use), so the first search in it doesn't wait.
+func (s *Service) WarmLanguage(ctx context.Context) {
+	sw := s.MLSwitchesNow()
+	c, _, ok := s.mlReady(ctx, jobEmbed)
+	if !ok || sw.SearchLanguage != mlclient.AnyLanguage {
+		return
+	}
+	_, _, _ = c.EmbedText(ctx, "a photo", sw.SearchLanguage)
 }

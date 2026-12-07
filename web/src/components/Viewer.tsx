@@ -11,6 +11,7 @@ import { usePanZoom } from './usePanZoom'
 import { PhotoAskButton } from './PhotoAskButton'
 import { useApp } from '../lib/app-context'
 import { LinkedFrom } from '../pocket-ui/LinkedFrom'
+import { FacesPanel } from './Faces'
 
 const RATINGS = [{ value: 0, label: 'Unrated' }, ...[1, 2, 3, 4, 5].map(n => ({ value: n, label: '★'.repeat(n) }))]
 
@@ -208,12 +209,14 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved 
               {(cam.make || cam.model) && <div><Icon name="monitor" size={16} /><dd><b>{[cam.make, cam.model].filter(Boolean).join(' ')}</b><span>{[cam.lens, cam.f_number ? 'ƒ/' + cam.f_number : '', cam.exposure ? cam.exposure + ' s' : '', cam.focal_length ? cam.focal_length + ' mm' : '', cam.iso ? 'ISO ' + cam.iso : ''].filter(Boolean).join(' · ')}</span></dd></div>}
               {(place.city || place.country) && <div><Icon name="pin" size={16} /><dd><b>{[place.city, place.state].filter(Boolean).join(', ') || place.country}</b><span>{place.city ? place.country : ''}{place.lat != null && place.lon != null && <> {place.city ? '· ' : ''}<a target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/?mlat=${place.lat}&mlon=${place.lon}#map=14/${place.lat}/${place.lon}`}>{place.lat.toFixed(4)}, {place.lon.toFixed(4)}</a></>}</span></dd></div>}
             </dl>
-            {!!detail.people?.length && (
-              <div className="info-people">
-                <h3>People</h3>
-                <div className="chips">{detail.people.map(p => <span key={p.id} className="chip">{p.name || 'Unnamed person'}</span>)}</div>
-              </div>
-            )}
+            {feature('faces').status !== 'unsupported' && !isVideo(detail)
+              ? <FacesPanel key={asset.id} asset={detail} onChanged={() => photos.asset(asset.id).then(a => { setDetail(a); onUpdated(a) }).catch(() => {})} />
+              : !!detail.people?.length && (
+                <div className="info-people">
+                  <h3>People</h3>
+                  <div className="chips">{detail.people.map(p => <span key={p.id} className="chip">{p.name || 'Unnamed person'}</span>)}</div>
+                </div>
+              )}
             <div className="info-row"><span className="grow">Rating</span><Select value={detail.rating || 0} options={RATINGS} onChange={v => update({ rating: v || 0 })} label="Rating" size="sm" className="inline" /></div>
             <div className="row wrap">
               <button type="button" className="btn sm" disabled={busy} onClick={() => update({ archived: !detail.archived }, detail.archived ? 'Back in the library' : 'Archived')}><Icon name="archive" size={14} />{detail.archived ? 'Move to library' : 'Archive'}</button>

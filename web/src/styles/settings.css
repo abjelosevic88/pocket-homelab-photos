@@ -166,3 +166,6 @@
 .set-nav-item:nth-child(7) { animation-delay: .21s; } .set-nav-item:nth-child(8) { animation-delay: .235s; }
 .set-nav-item:nth-child(9) { animation-delay: .26s; } .set-nav-item:nth-child(n+10) { animation-delay: .285s; }
 .set-inner { animation: set-swap .26s var(--ease) both; }
+
+/* a heading inside a settings section */
+.settings-sub { margin: 14px 0 0; font-size: 13px; font-weight: 600; color: var(--text-2, inherit); }

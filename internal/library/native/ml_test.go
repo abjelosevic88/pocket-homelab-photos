@@ -30,6 +30,8 @@ type fakeML struct {
 	faces  map[string][]fakeFace
 	ocr    map[string]string
 	calls  map[string]int
+	// the other languages' model is still loading
+	loadingLang bool
 }
 
 type fakeFace struct {
@@ -74,12 +76,20 @@ func (f *fakeML) EmbedImage(_ context.Context, img []byte) ([]float32, string, e
 	return v, "clip-test", nil
 }
 
-func (f *fakeML) EmbedText(_ context.Context, text string) ([]float32, string, error) {
+func (f *fakeML) EmbedText(_ context.Context, text, lang string) ([]float32, string, error) {
 	if err := f.gate("text"); err != nil {
 		return nil, "", err
 	}
 	f.mu.Lock()
 	defer f.mu.Unlock()
+	if lang == mlclient.AnyLanguage {
+		if f.loadingLang {
+			return nil, "", fmt.Errorf("%w: multilingual is loading its model", mlclient.ErrLoading)
+		}
+		if v, ok := f.texts[lang+":"+text]; ok {
+			return v, "clip-test", nil
+		}
+	}
 	return f.texts[text], "clip-test", nil
 }
 

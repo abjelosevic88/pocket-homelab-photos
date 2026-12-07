@@ -8,6 +8,7 @@ import (
 	"mime/multipart"
 	"net/http"
 	"net/url"
+	"sort"
 	"strconv"
 	"strings"
 	"time"
@@ -775,6 +776,9 @@ func (l *Lib) UpdatePerson(ctx context.Context, id string, p library.PersonPatch
 			body["birthDate"] = *p.BirthDate
 		}
 	}
+	if p.CoverAssetID != nil && *p.CoverAssetID != "" {
+		body["featureFaceAssetId"] = l.src(library.KindAsset, *p.CoverAssetID)
+	}
 	var out iPerson
 	if err := l.call(ctx, http.MethodPut, "/people/"+url.PathEscape(l.src(library.KindPerson, id)), body, &out, "change the person", true); err != nil {
 		return nil, err
@@ -849,3 +853,179 @@ func (l *Lib) DeleteSharedLink(ctx context.Context, id string) error {
 }
 
 var _ library.Library = (*Lib)(nil)
+
+// ---- faces one by one (GET/POST/PUT/DELETE /faces) ----
+
+var _ library.FaceEditor = (*Lib)(nil)
+
+type iAssetFace struct {
+	ID          string   `json:"id"`
+	ImageWidth  float64  `json:"imageWidth"`
+	ImageHeight float64  `json:"imageHeight"`
+	X1          float64  `json:"boundingBoxX1"`
+	Y1          float64  `json:"boundingBoxY1"`
+	X2          float64  `json:"boundingBoxX2"`
+	Y2          float64  `json:"boundingBoxY2"`
+	SourceType  string   `json:"sourceType"`
+	Person      *iPerson `json:"person"`
+}
+
+func (l *Lib) face(f iAssetFace) library.Face {
+	out := library.Face{ID: f.ID, Manual: f.SourceType == "manual"}
+	if f.ImageWidth > 0 && f.ImageHeight > 0 {
+		out.Box = [4]float64{f.X1 / f.ImageWidth, f.Y1 / f.ImageHeight, f.X2 / f.ImageWidth, f.Y2 / f.ImageHeight}
+	}
+	if f.Person != nil {
+		out.PersonID, out.PersonName = l.pub(library.KindPerson, f.Person.ID), f.Person.Name
+	}
+	return out
+}
+
+// AssetFaces are the faces Immich has on a photo.
+func (l *Lib) AssetFaces(ctx context.Context, assetID string) ([]library.Face, error) {
+	var in []iAssetFace
+	if err := l.call(ctx, http.MethodGet, "/faces?id="+url.QueryEscape(l.src(library.KindAsset, assetID)), nil, &in, "read the faces in a photo", true); err != nil {
+		return nil, err
+	}
+	out := make([]library.Face, 0, len(in))
+	for _, f := range in {
+		out = append(out, l.face(f))
+	}
+	return out, nil
+}
+
+// SetFacePerson moves a face to a person (PUT /faces/{personId} {"id": faceId}:
+// the path is the person, the body the face). Immich keeps
+// every face on someone: "nobody" isn't possible there (remove the face).
+func (l *Lib) SetFacePerson(ctx context.Context, faceID, personID string) (*library.Face, error) {
+	if personID == "" {
+		return nil, library.Errorf(library.ErrNotSupported, "Immich can't leave a face on nobody: remove the face instead")
+	}
+	if err := l.call(ctx, http.MethodPut, "/faces/"+url.PathEscape(l.src(library.KindPerson, personID)), map[string]any{"id": faceID}, nil, "move the face", true); err != nil {
+		return nil, err
+	}
+	p, err := l.Person(ctx, personID)
+	if err != nil {
+		return nil, err
+	}
+	return &library.Face{ID: faceID, PersonID: personID, PersonName: p.Name, Manual: true}, nil
+}
+
+// AddFace draws a face of a person on a photo (POST /faces, in the photo's pixels).
+func (l *Lib) AddFace(ctx context.Context, assetID string, box [4]float64, personID string) (*library.Face, error) {
+	if personID == "" {
+		return nil, library.Errorf(library.ErrInvalid, "Immich needs the person of a face drawn by hand")
+	}
+	a, err := l.Asset(ctx, assetID)
+	if err != nil {
+		return nil, err
+	}
+	w, h := a.Width, a.Height
+	if w <= 0 || h <= 0 {
+		w, h = 10000, 10000
+	}
+	body := map[string]any{
+		"assetId": l.src(library.KindAsset, assetID), "personId": l.src(library.KindPerson, personID),
+		"imageWidth": w, "imageHeight": h,
+		"x": int(box[0] * float64(w)), "y": int(box[1] * float64(h)),
+		"width": max(1, int((box[2]-box[0])*float64(w))), "height": max(1, int((box[3]-box[1])*float64(h))),
+	}
+	if err := l.call(ctx, http.MethodPost, "/faces", body, nil, "add the face", true); err != nil {
+		return nil, err
+	}
+	// the new face: the one of that person whose box is closest to the one drawn
+	faces, err := l.AssetFaces(ctx, assetID)
+	if err != nil {
+		return nil, err
+	}
+	var best *library.Face
+	bestD := 1e9
+	for i := range faces {
+		f := &faces[i]
+		if f.PersonID != personID {
+			continue
+		}
+		d := 0.0
+		for k := range 4 {
+			d += (f.Box[k] - box[k]) * (f.Box[k] - box[k])
+		}
+		if d < bestD {
+			best, bestD = f, d
+		}
+	}
+	if best == nil {
+		return &library.Face{Box: box, PersonID: personID, Manual: true}, nil
+	}
+	return best, nil
+}
+
+// RemoveFace takes a face away (DELETE /faces/{id}; Immich keeps it as deleted, so it isn't found again).
+func (l *Lib) RemoveFace(ctx context.Context, faceID string) error {
+	return l.call(ctx, http.MethodDelete, "/faces/"+url.PathEscape(faceID), map[string]any{"force": false}, nil, "remove the face", true)
+}
+
+// CreatePerson is a new person (POST /people).
+func (l *Lib) CreatePerson(ctx context.Context, name string) (*library.Person, error) {
+	name = strings.TrimSpace(name)
+	if name == "" {
+		return nil, library.Errorf(library.ErrInvalid, "a new person needs a name")
+	}
+	var p iPerson
+	if err := l.call(ctx, http.MethodPost, "/people", map[string]any{"name": name}, &p, "make the person", false); err != nil {
+		return nil, err
+	}
+	out := l.person(p)
+	return &out, nil
+}
+
+// ---- duplicates (GET /duplicates, POST /duplicates/resolve) ----
+
+var _ library.Deduper = (*Lib)(nil)
+
+// Duplicates are the groups Immich's duplicate detection found.
+func (l *Lib) Duplicates(ctx context.Context) ([]library.DuplicateGroup, error) {
+	var in []struct {
+		DuplicateID string   `json:"duplicateId"`
+		Assets      []iAsset `json:"assets"`
+	}
+	if err := l.call(ctx, http.MethodGet, "/duplicates", nil, &in, "list the duplicates", false); err != nil {
+		return nil, err
+	}
+	out := make([]library.DuplicateGroup, 0, len(in))
+	for _, g := range in {
+		if len(g.Assets) < 2 {
+			continue
+		}
+		grp := library.DuplicateGroup{ID: g.DuplicateID, Assets: l.assets(g.Assets)}
+		sort.SliceStable(grp.Assets, func(i, j int) bool {
+			a, b := grp.Assets[i], grp.Assets[j]
+			if a.Width*a.Height != b.Width*b.Height {
+				return a.Width*a.Height > b.Width*b.Height
+			}
+			return a.Size > b.Size
+		})
+		out = append(out, grp)
+	}
+	return out, nil
+}
+
+// ResolveDuplicates keeps some photos of a group and trashes the others (POST /duplicates/resolve).
+func (l *Lib) ResolveDuplicates(ctx context.Context, groupID string, keep, trash []string) error {
+	var res []struct {
+		ID      string `json:"id"`
+		Success bool   `json:"success"`
+		Error   string `json:"error"`
+	}
+	body := map[string]any{"groups": []map[string]any{{
+		"duplicateId": groupID, "keepAssetIds": l.srcs(library.KindAsset, keep), "trashAssetIds": l.srcs(library.KindAsset, trash),
+	}}}
+	if err := l.call(ctx, http.MethodPost, "/duplicates/resolve", body, &res, "resolve the duplicates", true); err != nil {
+		return err
+	}
+	for _, r := range res {
+		if !r.Success {
+			return library.Errorf(library.ErrInvalid, "Immich couldn't resolve the duplicates: "+r.Error)
+		}
+	}
+	return nil
+}

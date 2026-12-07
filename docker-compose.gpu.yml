@@ -1,0 +1,13 @@
+# Smart search on an Intel GPU (OpenVINO), next to docker-compose.yml:
+#
+#   ML_IMAGE=ghcr.io/abjelosevic88/pocket-homelab-photos-ml:latest-openvino \
+#   docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile ml up -d
+#
+# The GPU is reached through /dev/dri; the add-on runs as uid 1000, so it is
+# given the group that owns the render node (RENDER_GID, `stat -c %g /dev/dri/renderD128`).
+services:
+  pocket-photos-ml:
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "${RENDER_GID:?set RENDER_GID to the group of /dev/dri/renderD128}"

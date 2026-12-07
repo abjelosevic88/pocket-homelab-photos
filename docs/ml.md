@@ -1,4 +1,4 @@
-# The ML add-on: smart search, faces and text in photos
+# The ML add-on: smart search, faces, text in photos and duplicates
 
 The Pocket library (`LIBRARY_DRIVER=native`) does smart search, faces and text in photos (OCR) with a small
 add-on of its own: one container, `ml/`, in the `ml` compose profile. Immich installs don't need it (Immich has
@@ -10,7 +10,9 @@ COMPOSE_PROFILES=ml docker compose up -d      # the app and the add-on
 
 With the `ml` profile Photos finds the add-on by itself (`http://pocket-photos-ml:3003`); elsewhere set `ML_URL`
 (and `ML_TOKEN` when the add-on was started with one). The first start fetches the models, about 600 MB, into the
-`ml-models` volume; after that it runs offline. Plan for about 1.5 GB of memory (`ML_MEMORY`, default limit 2 GB).
+`ml-models` volume; after that it runs offline. Plan for about 1.5 GB of memory while it works (`ML_MEMORY`,
+default limit 2 GB); a model not used for 5 minutes is let go (`ML_MODEL_TTL`), so an idle add-on holds about
+100 MB, and the next photo or search loads it again in a second or two.
 
 Each part is switched on by itself, twice over:
 
@@ -28,6 +30,7 @@ away, and the work it does waits for it.
 | Smart search (`/embed`) | CLIP ViT-B/32 (OpenAI), the ONNX export by Xenova | MIT | 600 MB, 512 numbers per photo |
 | Faces (`/faces`) | YuNet (finds faces) and SFace (tells them apart), OpenCV model zoo | MIT, Apache-2.0 | 37 MB, 128 numbers per face |
 | Text in photos (`/ocr`) | PP-OCRv3 through RapidOCR (Latin letters without č/ć/š/ž/đ come out without the marks) | Apache-2.0 | in the image |
+| Searching in other languages (`/embed`, `"language": "multilingual"`) | clip-ViT-B-32-multilingual-v1 (sentence-transformers): a multilingual DistilBERT made to land where CLIP's English words land | Apache-2.0 | 540 MB, fetched at the first search in it |
 
 The models are fetched at pinned revisions and checked against their SHA-256 (`ml/server.py`); a different
 model gets a different name, and Photos then reads the library again with it.
@@ -51,6 +54,31 @@ that isn't there ("a giraffe") kept 3 photos instead of the whole library. Up to
 filtered by the query's other filters and the person's access in SQLite, and shown best match first (not
 grouped by date). Photos whose file name, place, album, camera, description or people match the words follow
 after them. When smart search can't be used the same request is the metadata search.
+
+**Other languages.** Settings → Search language → *Many languages* reads the words with a second text model
+that puts 50+ languages (Serbian, Croatian, German…) in the same place as CLIP's English: the photos' vectors
+stay as they are, nothing is read again. It is fetched (540 MB) when the setting is chosen; until it is there
+searches answer from the metadata search (the add-on says `503 loading`, which isn't the add-on being down).
+On the fixture library "vodopad", "bicikl", "šator", "snijeg" found the waterfalls, the bicycle, the tent and
+the snow, and "žirafa" nothing; English is a little sharper ("dog" +0.038 against +0.022). Words that are
+also words in other languages ("pas", "more") are weak.
+
+## Duplicates
+
+Photos that look the same: the same picture saved twice, sent back over a chat, made smaller. They come from
+smart search's picture vectors, so they need no model of their own (switching smart search off but duplicates
+on still reads the pictures). When a photo's vector is made it is compared with the owner's other photos;
+two at **0.98** (cosine) or closer go into a group (`native_duplicates`). A copy made 80 % smaller and saved
+again measured 0.989 and 0.995 against its original (Immich's default of 0.99 misses the first); two different
+photos of the fixture library 0.945 at most. Photos of one stack and the parts of a Live Photo are never
+duplicates, and nobody's photos are compared with someone else's.
+
+**Duplicates** (under More) shows each group side by side, biggest picture first and ticked to keep:
+keep some and the rest go to Recently deleted, or *Not duplicates: keep all*. A group done isn't shown again;
+the photos checked are marked in `native_ml` (kind `duplicates`, with the setting), and changing the setting
+checks the whole library again (groups kept come back). Photos already read when duplicates are switched on
+are checked in the background. With Immich the same page shows Immich's own duplicate detection
+(`GET /duplicates`, `POST /duplicates/resolve`).
 
 ## Faces
 
@@ -102,6 +130,17 @@ make test-ml PPML_URL=http://127.0.0.1:3003 PPML_SET=faces.tsv PPML_ROOT=/path/t
 (asset, preview path, person name or `#group`, box as fractions; `PPML_ROOT` is where Immich's `/data` is on
 this machine).
 
+## Faces by hand
+
+In the viewer's details, **People** shows who is on the photo; **Edit faces** opens the photo with every face
+boxed. Each face can be put on someone else, on a new person, on nobody (the Pocket library only: Immich keeps
+every face on someone), taken away as *Not a face*, or made the person's picture. **Add a face it missed**
+draws a box. A face changed by hand (`native_faces.manual`) is never moved by the faces job again and never
+grouped into a new person; *Not a face* keeps the box (`native_face_rejects`) so the face isn't found there
+again; a face drawn by hand is read by the add-on (the photo's faces job runs again) and then helps recognise
+that person. A person the faces job made, with no name, goes when their last face is moved away. With Immich
+the same dialog uses Immich's faces (`/faces`, `/people`, `featureFaceAssetId`).
+
 ## Text in photos
 
 Images only. The text is kept in an FTS5 table; `match: "ocr"` searches it (every word as a prefix, accents
@@ -130,11 +169,36 @@ the add-on starting again.
 
 ## Settings
 
+In **Settings → Your photo library** (admins), besides switching each part on:
+
+| Setting | Default | |
+|---|---|---|
+| Search language | English | *Many languages*: the multilingual text model above |
+| Smart search results | Balanced (+0.015) | *More results* +0.008, *Only clear matches* +0.025 |
+| Recognising faces | Balanced (0.45) | *Looser* 0.40, *Stricter* 0.52: how alike a face is to someone's faces to go on them, and unknown faces to each other to make a new person |
+| New person from | 3 alike faces | 2–10 |
+| Duplicates | Nearly identical (0.98) | *Very alike* 0.96 (shots a second apart too), *Identical* 0.995 |
+
+Face settings apply to faces found from then on; **Group again** puts the faces on nobody (not those put there
+by hand) through the matching again with them. The settings are kept as JSON in the KV store (`ml:switches`);
+`PUT /api/v1/library/ml` takes `search_language`, `search_cutoff`, `face_match`, `face_min_group`,
+`duplicate_match` besides the switches, and `POST /api/v1/library/ml/regroup` groups the faces again.
+
+**On an Intel GPU.** The `-openvino` image (`ghcr.io/…/pocket-homelab-photos-ml:latest-openvino`, amd64) has
+OpenVINO's onnxruntime; with `/dev/dri` passed in (`docker-compose.gpu.yml`, `RENDER_GID` = the group of
+`/dev/dri/renderD128`) smart search's models run on the GPU (`ML_DEVICE=auto`, the default, uses it when it is
+there; `cpu` never; `gpu` says so in the log when it can't). Faces and text stay on the CPU. Measured on an
+i5-10500T (UHD 630): the same vectors (cosine 0.999999 against the CPU's), 80 ms a photo against the CPU's 50 ms
+with all cores: the GPU doesn't make it faster here, it leaves the CPU free while a big library is read.
+
 | Variable | Default | |
 |---|---|---|
 | `ML_URL` | with the `ml` profile `http://pocket-photos-ml:3003`, else none | the add-on |
 | `ML_TOKEN` | – | sent as `Bearer`, when the add-on has `ML_TOKEN` |
 | `ML_FEATURES` (add-on) | `embed,faces,ocr` | what it loads |
 | `ML_THREADS` (add-on) | 0 (onnxruntime chooses) | CPU threads per model |
+| `ML_MODEL_TTL` (add-on) | 300 | seconds unused before a model gives its memory back (0: never) |
+| `ML_DEVICE` (add-on) | `auto` | `auto`, `cpu` or `gpu` (the `-openvino` image) |
+| `ML_IMAGE` (compose) | `…-ml:latest` | the add-on's image (`…-ml:latest-openvino` for the GPU) |
 | `ML_MEMORY` (compose) | `2g` | the add-on's memory limit |
 | `ML_MODEL_DIR` (compose) | the `ml-models` volume | where the models are kept (a folder user 1000 can write) |

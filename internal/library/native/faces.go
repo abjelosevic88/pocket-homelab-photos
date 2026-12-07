@@ -39,9 +39,10 @@ import (
 // held-out face of a named person went to the right person 57 times out of 61
 // and to a wrong one never; 3 of 663 faces of other people were pulled onto a
 // named person. See docs/ml.md.
+// Both numbers can be changed in Settings (MLSwitches.FaceMatch, FaceMinGroup);
+// unknown faces are grouped into a new person at the same closeness.
 const (
 	faceMatch    = 0.45 // a new face joins the person it is this close to
-	faceCluster  = 0.45 // unknown faces this close are the same new person
 	faceMinGroup = 3    // a new person needs this many alike faces
 	faceSameBox  = 0.4  // a found face over a known box (IoU) is that face
 )
@@ -50,6 +51,7 @@ type faceVec struct {
 	id, person string // person "" = nobody yet
 	vec        []float32
 	pending    bool
+	manual     bool // put right by hand: never grouped into a new person
 }
 
 // faceCache is each person's library of faces with vectors (owner → faces).
@@ -73,7 +75,7 @@ func (s *Service) faceSet(ctx context.Context, owner int64, model string) ([]fac
 	if v, ok := s.faces.set[owner]; ok && s.faces.model[owner] == model {
 		return v, nil
 	}
-	rows, err := s.r.QueryContext(ctx, `SELECT f.id, COALESCE(f.person_id,''), f.embedding, f.pending FROM native_faces f JOIN native_assets a ON a.id=f.asset_id
+	rows, err := s.r.QueryContext(ctx, `SELECT f.id, COALESCE(f.person_id,''), f.embedding, f.pending, f.manual FROM native_faces f JOIN native_assets a ON a.id=f.asset_id
 		WHERE a.owner_id=? AND f.embedding IS NOT NULL AND f.model=?`, owner, model)
 	if err != nil {
 		return nil, err
@@ -83,7 +85,7 @@ func (s *Service) faceSet(ctx context.Context, owner int64, model string) ([]fac
 	for rows.Next() {
 		var f faceVec
 		var b []byte
-		if err := rows.Scan(&f.id, &f.person, &b, &f.pending); err != nil {
+		if err := rows.Scan(&f.id, &f.person, &b, &f.pending, &f.manual); err != nil {
 			return nil, err
 		}
 		f.vec = unpackVec(b)
@@ -150,6 +152,16 @@ func (s *Service) doFaces(ctx context.Context, c ML, a *row, img []byte) error {
 		known = append(known, k)
 	}
 	rows.Close()
+	// boxes said not to be faces: nothing found over them is new
+	if rows, err := s.w.QueryContext(ctx, `SELECT x1, y1, x2, y2 FROM native_face_rejects WHERE asset_id=?`, a.ID); err == nil {
+		for rows.Next() {
+			k := knownFace{read: true}
+			if rows.Scan(&k.box[0], &k.box[1], &k.box[2], &k.box[3]) == nil {
+				known = append(known, k)
+			}
+		}
+		rows.Close()
+	}
 	var ask []mlclient.Box
 	var askFor []int
 	for i, k := range known {
@@ -252,12 +264,17 @@ func (s *Service) assignPending(ctx context.Context, owner int64, model string) 
 // assignFaces puts new faces on people: the closest person when close
 // enough; else a new person once enough unknown faces are alike.
 func (s *Service) assignFaces(ctx context.Context, owner int64, model string, faces []faceVec) error {
+	sw := s.MLSwitchesNow()
+	match := float32(sw.FaceMatch)
 	for _, f := range faces {
 		list, err := s.faceSet(ctx, owner, model)
 		if err != nil {
 			return err
 		}
-		best, bestSim := "", float32(faceMatch)
+		if taken(list, f.id) {
+			continue // put on someone earlier in this pass (with a group of its own)
+		}
+		best, bestSim := "", match
 		for _, o := range list {
 			if o.person == "" || o.id == f.id {
 				continue
@@ -275,11 +292,11 @@ func (s *Service) assignFaces(ctx context.Context, owner int64, model string, fa
 		// nobody yet: alike unknown faces make a new person
 		group := []faceVec{f}
 		for _, o := range list {
-			if o.person == "" && !o.pending && o.id != f.id && dot(f.vec, o.vec) >= faceCluster {
+			if o.person == "" && !o.pending && !o.manual && o.id != f.id && dot(f.vec, o.vec) >= match {
 				group = append(group, o)
 			}
 		}
-		if len(group) < faceMinGroup {
+		if len(group) < sw.FaceMinGroup {
 			if f.pending {
 				if _, err := s.w.ExecContext(ctx, `UPDATE native_faces SET pending=0 WHERE id=?`, f.id); err != nil {
 					return err
@@ -299,6 +316,16 @@ func (s *Service) assignFaces(ctx context.Context, owner int64, model string, fa
 		}
 	}
 	return nil
+}
+
+// taken says whether a face is on someone now.
+func taken(list []faceVec, id string) bool {
+	for _, o := range list {
+		if o.id == id {
+			return o.person != ""
+		}
+	}
+	return false
 }
 
 func (s *Service) setFacePerson(ctx context.Context, owner int64, faces []faceVec, person string) error {
@@ -334,6 +361,11 @@ func (l *Lib) UpdatePerson(ctx context.Context, id string, p library.PersonPatch
 	args = append(args, id, l.u.ID)
 	if _, err := l.s.w.ExecContext(ctx, `UPDATE native_people SET `+strings.Join(sets, ", ")+` WHERE id=? AND owner_id=?`, args...); err != nil {
 		return nil, err
+	}
+	if p.CoverAssetID != nil && *p.CoverAssetID != "" {
+		if err := l.setCover(ctx, id, *p.CoverAssetID); err != nil {
+			return nil, err
+		}
 	}
 	return l.Person(ctx, id)
 }

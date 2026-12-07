@@ -1,5 +1,5 @@
 // Minimal fetch wrapper for the JSON API, the library (Pocket's contract) and the clouds.
-import type { Album, AlbumChange, Asset, Bucket, CloudAccount, CloudItem, CloudItemsPage, CloudMarker, CloudProvider, Features, MapMarker, Memory, People, Person, PhotoPage, PhotoQuery, SharedLink, Stats } from './types'
+import type { Album, AlbumChange, Asset, Bucket, CloudAccount, CloudItem, CloudItemsPage, CloudMarker, CloudProvider, DuplicateGroup, Face, Features, MapMarker, Memory, People, Person, PhotoPage, PhotoQuery, SharedLink, Stats } from './types'
 export class ApiError extends Error {
   status: number
   data: Record<string, unknown>
@@ -77,6 +77,15 @@ export const photos = {
   renamePerson: (id: string, name: string) => api.patch<Person>(`${PHOTOS}/people/${id}`, { name }),
   hidePerson: (id: string, hidden: boolean) => api.patch<Person>(`${PHOTOS}/people/${id}`, { hidden }),
   mergePeople: (id: string, ids: string[]) => api.post<Person>(`${PHOTOS}/people/${id}/merge`, { ids }),
+  createPerson: (name: string) => api.post<Person>(`${PHOTOS}/people`, { name }),
+  setPersonCover: (id: string, assetId: string) => api.patch<Person>(`${PHOTOS}/people/${id}`, { cover_asset_id: assetId }),
+  faces: (assetId: string, signal?: AbortSignal) => api.get<{ items: Face[] }>(`${PHOTOS}/assets/${assetId}/faces`, signal),
+  /** who a face is: a person there is (person_id, "" for nobody) or a new one (person_name) */
+  setFace: (faceId: string, who: { person_id?: string; person_name?: string }) => api.patch<Face>(`${PHOTOS}/faces/${faceId}`, who),
+  addFace: (assetId: string, box: Face['box'], who: { person_id?: string; person_name?: string }) => api.post<Face>(`${PHOTOS}/assets/${assetId}/faces`, { box, ...who }),
+  removeFace: (faceId: string) => api.del<void>(`${PHOTOS}/faces/${faceId}`),
+  duplicates: (signal?: AbortSignal) => api.get<{ items: DuplicateGroup[] }>(`${PHOTOS}/duplicates`, signal),
+  resolveDuplicates: (id: string, keep: string[], trash: string[]) => api.post<{ ok: boolean }>(`${PHOTOS}/duplicates/${id}/resolve`, { keep, trash }),
   links: (signal?: AbortSignal) => api.get<SharedLink[]>(`${PHOTOS}/shared-links`, signal),
   createLink: (body: { album_id?: string; ids?: string[]; label?: string; password?: string; expires_at?: string; allow_download: boolean; show_metadata: boolean }) => api.post<SharedLink>(`${PHOTOS}/shared-links`, body),
   deleteLink: (id: string) => api.del<void>(`${PHOTOS}/shared-links/${id}`),

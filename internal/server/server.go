@@ -226,6 +226,7 @@ func (s *Server) Router() http.Handler {
 			r.Get("/library/ml", s.handleMLStatus)
 			r.Put("/library/ml", s.handleMLSwitches)
 			r.Post("/library/ml/scan", s.handleMLScan)
+			r.Post("/library/ml/regroup", s.handleMLRegroup)
 			r.Put("/connection", s.handleConnect)
 			r.Delete("/connection", s.handleDisconnect)
 			r.Get("/sources/{app}/*", s.handleSource)

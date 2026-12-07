@@ -5,9 +5,10 @@ own SQLite; this service keeps nothing but its model files.
 
 Endpoints (all JSON out):
 
-  GET  /health            what is loaded: {"ok", "features": {name: {"state", "model", "error"}}}
-  POST /embed             a picture (image/* body) or {"text": "..."} (application/json)
-                          -> {"model", "embedding": [512 floats, unit length]}
+  GET  /health            what is loaded: {"ok", "device", "features": {name: {"state", "model", "loaded",
+                          "device", "error"}}}
+  POST /embed             a picture (image/* body) or {"text": "...", "language": "english" | "multilingual"}
+                          (application/json) -> {"model", "text_model", "embedding": [512 floats, unit length]}
   POST /faces[?boxes=x1,y1,x2,y2;...]
                           a picture; boxes are faces already known (fractions of the picture)
                           -> {"model", "given": [{"box", "embedding", "aligned"}...] in the same order,
@@ -18,19 +19,36 @@ Each feature (embed, faces, ocr) is loaded on its own (ML_FEATURES), so one
 that fails to load doesn't take the others down. Models are fetched once into
 ML_CACHE at pinned revisions and checked against their SHA-256.
 
+Words in other languages ("multilingual") are read by a second text model made
+to land in the same place as CLIP's English one, so the photos' vectors stay
+as they are. It is fetched and loaded the first time a search asks for it
+(meanwhile /embed answers 503 with code "loading").
+
+A model not used for ML_MODEL_TTL seconds (default 300; 0 = never) is let go
+to give its memory back, and loaded again (a second or two) when next needed.
+
+ML_DEVICE picks where smart search's model runs: "cpu", "gpu" (an Intel GPU
+through OpenVINO: the openvino image and /dev/dri) or "auto" (the default: the
+GPU when there is one this image can use).
+
 Licences of what it runs: CLIP ViT-B/32 (OpenAI, MIT; ONNX export by Xenova),
-YuNet (MIT) and SFace (Apache-2.0) from the OpenCV model zoo, PP-OCRv3 through
-RapidOCR (Apache-2.0).
+clip-ViT-B-32-multilingual-v1 (sentence-transformers, Apache-2.0), YuNet (MIT)
+and SFace (Apache-2.0) from the OpenCV model zoo, PP-OCRv3 through RapidOCR
+(Apache-2.0).
 """
 
+import ctypes
+import gc
 import hashlib
 import json
+import struct
 import logging
 import os
 import sys
 import threading
 import time
 import urllib.request
+from contextlib import contextmanager
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 from io import BytesIO
 from urllib.parse import parse_qs, urlparse
@@ -38,12 +56,14 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 from PIL import Image, ImageOps
 
-VERSION = "0.1.0"
+VERSION = "0.2.0"
 CACHE = os.environ.get("ML_CACHE", "/cache")
 PORT = int(os.environ.get("ML_PORT", "3003"))
 THREADS = int(os.environ.get("ML_THREADS", "0") or 0)  # onnxruntime threads per model (0: its own choice)
 TOKEN = os.environ.get("ML_TOKEN", "")
 FEATURES = [f.strip() for f in os.environ.get("ML_FEATURES", "embed,faces,ocr").split(",") if f.strip()]
+TTL = float(os.environ.get("ML_MODEL_TTL", "300") or 0)  # seconds unused before a model is let go (0: never)
+DEVICE = os.environ.get("ML_DEVICE", "auto").strip().lower() or "auto"
 MAX_BODY = 64 << 20
 Image.MAX_IMAGE_PIXELS = 120_000_000
 
@@ -53,6 +73,8 @@ HF = "https://huggingface.co"
 CLIP_REV = "6b7c523703ae26e39be4b03774966f8571c7f523"
 YUNET_REV = "3cc26e7f1014a5ee5d74a42acee58bafc9d0a310"
 SFACE_REV = "3d7082438a6e4551e840c9b2bb60b71e8da4b524"
+MCLIP_REV = "58edf8cada9e398793dca955574a48cbb7f18be2"
+MCLIP = f"{HF}/sentence-transformers/clip-ViT-B-32-multilingual-v1/resolve/{MCLIP_REV}"
 
 # What each feature runs: the name Pocket Photos stores beside every result (a
 # new name means the library is worked through again), and the files.
@@ -78,11 +100,24 @@ MODELS = {
         },
     },
     "ocr": {"model": "rapidocr-ppocrv3", "files": {}},  # the models come inside the rapidocr package
+    # words in 50+ languages, into CLIP ViT-B/32's space (the photos' vectors don't change)
+    "multilingual": {
+        "model": "clip-vit-b32-multilingual-v1",
+        "files": {
+            "text.onnx": (f"{MCLIP}/onnx/model.onnx", "ca09969eb6e0f36fb1622654d1b47ac2025f576794f48b249a50b78d4b70373f"),
+            "dense.safetensors": (f"{MCLIP}/2_Dense/model.safetensors", "d12568dc7300970a4d3dbb49068ad16cd89b99840b74b026f8e48071e9414f74"),
+            "tokenizer.json": (f"{MCLIP}/tokenizer.json", "5b4e1a8171c81dfd666ae40265b9530c6e0b3d53923fe8ac493dcc84229adf81"),
+        },
+    },
 }
 
 
 class Unavailable(Exception):
     """The feature isn't loaded (off, still loading or failed)."""
+
+
+class Loading(Unavailable):
+    """The feature is being fetched or loaded for its first use."""
 
 
 class BadInput(Exception):
@@ -125,13 +160,53 @@ def fetch(feature):
     return out
 
 
-def session(path):
+def gpu_available():
+    """An Intel GPU this image can use: OpenVINO's onnxruntime and a render node."""
+    try:
+        import onnxruntime as ort
+    except ImportError:
+        return False
+    if "OpenVINOExecutionProvider" not in ort.get_available_providers():
+        return False
+    return any(n.startswith("renderD") for n in (os.listdir("/dev/dri") if os.path.isdir("/dev/dri") else []))
+
+
+def session(path, gpu=False):
+    """An onnxruntime session; on the GPU when asked and it works there, else the CPU.
+    Returns (session, device)."""
     import onnxruntime as ort
     o = ort.SessionOptions()
     if THREADS > 0:
         o.intra_op_num_threads = THREADS
         o.inter_op_num_threads = 1
-    return ort.InferenceSession(path, sess_options=o, providers=["CPUExecutionProvider"])
+    if gpu:
+        try:
+            cache = os.path.join(CACHE, "openvino")
+            os.makedirs(cache, exist_ok=True)
+            s = ort.InferenceSession(path, sess_options=o, providers=[
+                ("OpenVINOExecutionProvider", {"device_type": "GPU", "precision": "FP32", "cache_dir": cache}), "CPUExecutionProvider"])
+            if "OpenVINOExecutionProvider" in s.get_providers():
+                return s, "gpu"
+        except Exception as e:  # noqa: BLE001 - the CPU still works
+            log.warning("GPU unavailable for %s, using the CPU: %s", os.path.basename(path), e)
+    return ort.InferenceSession(path, sess_options=o, providers=["CPUExecutionProvider"]), "cpu"
+
+
+def use_gpu():
+    if DEVICE == "cpu":
+        return False
+    ok = gpu_available()
+    if DEVICE == "gpu" and not ok:
+        log.warning("ML_DEVICE=gpu but no usable GPU (needs the openvino image and /dev/dri): using the CPU")
+    return ok
+
+
+def give_memory_back():
+    gc.collect()
+    try:
+        ctypes.CDLL("libc.so.6").malloc_trim(0)
+    except Exception:  # noqa: BLE001 - not glibc: the memory is reused, just not returned
+        pass
 
 
 def picture(body):
@@ -160,8 +235,9 @@ class Clip:
 
     def __init__(self, files):
         from tokenizers import Tokenizer
-        self.vision = session(files["vision.onnx"])
-        self.text = session(files["text.onnx"])
+        gpu = use_gpu()
+        self.vision, self.device = session(files["vision.onnx"], gpu)
+        self.text, _ = session(files["text.onnx"], gpu)
         self.tok = Tokenizer.from_file(files["tokenizer.json"])
         self.tok.no_padding()
         self.tok.enable_truncation(77)
@@ -193,6 +269,43 @@ class Clip:
         for n in self.tin:
             feed[n] = np.ones_like(ids) if n == "attention_mask" else ids
         return unit(self.text.run([self.tout], feed)[0])
+
+
+class MultiText:
+    """Words in many languages into CLIP ViT-B/32's space: a multilingual
+    DistilBERT, its tokens averaged, then a 768 → 512 projection."""
+
+    def __init__(self, files):
+        from tokenizers import Tokenizer
+        self.s, self.device = session(files["text.onnx"], use_gpu())
+        self.names = [i.name for i in self.s.get_inputs()]
+        self.tok = Tokenizer.from_file(files["tokenizer.json"])
+        self.tok.no_padding()
+        self.tok.enable_truncation(128)
+        self.w = read_safetensor(files["dense.safetensors"])  # 512 × 768
+
+    def words(self, text):
+        enc = self.tok.encode(text)
+        ids = np.array([enc.ids], dtype=np.int64)
+        feed = {}
+        for n in self.names:
+            feed[n] = np.ones_like(ids) if n == "attention_mask" else (np.zeros_like(ids) if n == "token_type_ids" else ids)
+        h = self.s.run(None, feed)[0][0]
+        return unit(self.w @ h.mean(axis=0))
+
+
+def read_safetensor(path):
+    """The one float32 tensor of a .safetensors file (8-byte header size, JSON header, data)."""
+    with open(path, "rb") as f:
+        raw = f.read()
+    n = struct.unpack("<Q", raw[:8])[0]
+    head = json.loads(raw[8:8 + n])
+    keys = [k for k in head if k != "__metadata__"]
+    if len(keys) != 1 or head[keys[0]]["dtype"] != "F32":
+        raise RuntimeError("unexpected projection file")
+    t = head[keys[0]]
+    a, b = t["data_offsets"]
+    return np.frombuffer(raw[8 + n + a:8 + n + b], dtype=np.float32).reshape(t["shape"]).copy()
 
 
 # ---------- faces: YuNet finds them, SFace tells them apart ----------
@@ -319,36 +432,91 @@ class OCR:
 # ---------- loading ----------
 
 class Feature:
-    def __init__(self, name, cls):
-        self.name, self.cls = name, cls
-        self.state, self.error, self.impl = "off", "", None
+    """One feature's model: fetched and checked once, loaded, let go after
+    ML_MODEL_TTL seconds unused and loaded again on its next use."""
+
+    def __init__(self, name, cls, on_demand=False):
+        self.name, self.cls, self.on_demand = name, cls, on_demand
+        self.state, self.error, self.impl, self.files = "off", "", None, None
+        self.device = ""
         self.lock = threading.Lock()  # OpenCV's finder isn't safe to share; one picture at a time per feature
+        self.cond = threading.Condition()
+        self.active, self.last = 0, time.time()
 
     def load(self):
-        self.state = "loading"
+        with self.cond:
+            self.state, self.error = "loading", ""
         t = time.time()
         try:
             files = fetch(self.name)
-            self.impl = self.cls(files)
-            self.state = "ready"
-            log.info("%s ready (%s) in %.1fs", self.name, MODELS[self.name]["model"], time.time() - t)
+            impl = self.cls(files)
+            with self.cond:
+                self.files, self.impl, self.state, self.last = files, impl, "ready", time.time()
+                self.device = getattr(impl, "device", "cpu")
+            log.info("%s ready (%s, %s) in %.1fs", self.name, MODELS[self.name]["model"], self.device, time.time() - t)
         except Exception as e:  # noqa: BLE001 - shown in /health, the others keep working
-            self.state, self.error = "failed", str(e)[:400]
+            with self.cond:
+                self.state, self.error = "failed", str(e)[:400]
             log.exception("%s failed to load", self.name)
 
-    def get(self):
-        if self.state != "ready":
-            raise Unavailable(f"{self.name} is {self.state}" + (f": {self.error}" if self.error else ""))
-        return self.impl
+    @contextmanager
+    def use(self):
+        """The loaded model for one request (loaded again first when it was let go)."""
+        with self.cond:
+            if self.state == "off" and self.on_demand:
+                self.state = "loading"
+                threading.Thread(target=self.load, daemon=True).start()
+            if self.state == "loading":
+                raise Loading(f"{self.name} is loading its model; try again shortly")
+            if self.state != "ready":
+                raise Unavailable(f"{self.name} is {self.state}" + (f": {self.error}" if self.error else ""))
+            if self.impl is None:
+                t = time.time()
+                try:
+                    self.impl = self.cls(self.files)
+                except Exception as e:  # noqa: BLE001
+                    self.state, self.error = "failed", str(e)[:400]
+                    log.exception("%s failed to load again", self.name)
+                    raise Unavailable(f"{self.name} failed to load: {e}") from e
+                log.info("%s loaded again in %.1fs", self.name, time.time() - t)
+            self.active += 1
+            impl = self.impl
+        try:
+            yield impl
+        finally:
+            with self.cond:
+                self.active -= 1
+                self.last = time.time()
+
+    def idle(self, ttl):
+        """Lets the model go when unused for ttl seconds."""
+        with self.cond:
+            if self.impl is None or self.active or time.time() - self.last < ttl:
+                return False
+            self.impl = None
+        log.info("%s let go after %.0fs unused", self.name, ttl)
+        return True
 
     def info(self):
-        d = {"state": self.state, "model": MODELS[self.name]["model"]}
-        if self.error:
-            d["error"] = self.error
+        with self.cond:
+            d = {"state": self.state, "model": MODELS[self.name]["model"], "loaded": self.impl is not None}
+            if self.device:
+                d["device"] = self.device
+            if self.error:
+                d["error"] = self.error
         return d
 
 
-FEATS = {"embed": Feature("embed", Clip), "faces": Feature("faces", Faces), "ocr": Feature("ocr", OCR)}
+FEATS = {"embed": Feature("embed", Clip), "faces": Feature("faces", Faces), "ocr": Feature("ocr", OCR),
+         "multilingual": Feature("multilingual", MultiText, on_demand="embed" in FEATURES)}
+LANGUAGES = {"": "embed", "english": "embed", "multilingual": "multilingual"}
+
+
+def janitor():
+    while True:
+        time.sleep(min(30.0, max(5.0, TTL / 4)))
+        if any([f.idle(TTL) for f in FEATS.values()]):
+            give_memory_back()
 
 
 def parse_boxes(v):
@@ -398,7 +566,7 @@ class Handler(BaseHTTPRequestHandler):
         u = urlparse(self.path)
         if u.path in ("/health", "/healthz", "/"):
             feats = {k: f.info() for k, f in FEATS.items()}
-            self.reply(200, {"ok": True, "version": VERSION, "features": feats})
+            self.reply(200, {"ok": True, "version": VERSION, "device": DEVICE, "model_ttl": TTL, "features": feats})
             return
         self.reply(404, {"error": "not found"})
 
@@ -410,33 +578,44 @@ class Handler(BaseHTTPRequestHandler):
                 return
             body = self.body()
             if u.path == "/embed":
-                f = FEATS["embed"]
-                clip = f.get()
                 if self.headers.get("Content-Type", "").startswith("application/json"):
-                    text = str(json.loads(body or b"{}").get("text", "")).strip()
+                    q = json.loads(body or b"{}")
+                    text = str(q.get("text", "")).strip()
                     if not text:
                         raise BadInput("no text")
-                    v = clip.words(text[:1000])
+                    lang = str(q.get("language", "")).strip().lower()
+                    if lang not in LANGUAGES:
+                        raise BadInput("language: english or multilingual")
+                    e = FEATS["embed"]
+                    if LANGUAGES[lang] != "embed" and e.state != "ready":
+                        # without the photos' model the other languages are no use either
+                        raise (Loading if e.state == "loading" else Unavailable)("embed is " + e.state)
+                    f = FEATS[LANGUAGES[lang]]
+                    with f.use() as m:
+                        v = m.words(text[:1000])
+                    self.reply(200, {"model": MODELS["embed"]["model"], "text_model": MODELS[f.name]["model"], "embedding": v.round(6).tolist()})
                 else:
-                    v = clip.image(picture(body))
-                self.reply(200, {"model": MODELS["embed"]["model"], "embedding": v.round(6).tolist()})
+                    im = picture(body)
+                    with FEATS["embed"].use() as clip:
+                        v = clip.image(im)
+                    self.reply(200, {"model": MODELS["embed"]["model"], "embedding": v.round(6).tolist()})
             elif u.path == "/faces":
                 f = FEATS["faces"]
-                faces = f.get()
                 boxes = parse_boxes(parse_qs(u.query).get("boxes", [""])[0])
                 im = picture(body)
-                with f.lock:
+                with f.use() as faces, f.lock:
                     given, found = faces.run(im, boxes)
                 self.reply(200, {"model": MODELS["faces"]["model"], "width": im.size[0], "height": im.size[1], "given": given, "found": found})
             elif u.path == "/ocr":
                 f = FEATS["ocr"]
-                ocr = f.get()
                 im = picture(body)
-                with f.lock:
+                with f.use() as ocr, f.lock:
                     lines = ocr.run(im)
                 self.reply(200, {"model": MODELS["ocr"]["model"], "text": "\n".join(x["text"] for x in lines), "lines": lines})
             else:
                 self.reply(404, {"error": "not found"})
+        except Loading as e:
+            self.reply(503, {"error": str(e), "code": "loading"})
         except Unavailable as e:
             self.reply(503, {"error": str(e), "code": "unavailable"})
         except BadInput as e:
@@ -454,12 +633,15 @@ def main():
         log.warning("ML_FEATURES: unknown %s (known: embed, faces, ocr)", ",".join(unknown))
     srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
     srv.daemon_threads = True
-    log.info("Pocket Photos ML %s on :%d, features %s, cache %s", VERSION, PORT, ",".join(FEATURES), CACHE)
+    log.info("Pocket Photos ML %s on :%d, features %s, cache %s, device %s, models let go after %ss unused",
+             VERSION, PORT, ",".join(FEATURES), CACHE, DEVICE, TTL or "never")
     for name in FEATURES:
         if name in FEATS:
             FEATS[name].state = "loading"
     # one after another: three model loads at once would need their memory at once
     threading.Thread(target=lambda: [FEATS[n].load() for n in FEATURES if n in FEATS], daemon=True).start()
+    if TTL > 0:
+        threading.Thread(target=janitor, daemon=True).start()
     srv.serve_forever()
 
 

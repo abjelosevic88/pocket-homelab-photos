@@ -13,6 +13,7 @@ import Layout from './components/Layout'
 import Login from './pages/Login'
 import Gallery from './pages/Gallery'
 import { Albums, Memories, People } from './pages/Collections'
+import { Duplicates } from './pages/Duplicates'
 import Places from './pages/Places'
 import Sharing from './pages/Sharing'
 import Sources from './pages/Sources'
@@ -64,6 +65,7 @@ function App() {
             <Route path="/places" element={<Places />} />
             <Route path="/places/:place" element={<Gallery key="place" view="place" />} />
             <Route path="/memories" element={<Memories />} />
+            <Route path="/duplicates" element={<Duplicates />} />
             <Route path="/sharing" element={<Sharing />} />
             <Route path="/sources/cloud/:id" element={<CloudSource key="cloud" />} />
             <Route path="/sources/:source?" element={<Sources />} />

@@ -70,7 +70,7 @@ services:
   # kept in Pocket Photos' own database. Photos keeps working when it is
   # stopped; each part can be switched off in Settings → Your photo library.
   pocket-photos-ml:
-    image: ghcr.io/abjelosevic88/pocket-homelab-photos-ml:latest
+    image: ${ML_IMAGE:-ghcr.io/abjelosevic88/pocket-homelab-photos-ml:latest}
     build: ./ml
     container_name: pocket-photos-ml
     profiles: [ml]
@@ -78,6 +78,8 @@ services:
     environment:
       ML_FEATURES: ${ML_FEATURES:-embed,faces,ocr}   # what it loads (smart search, faces, text)
       ML_THREADS: ${ML_THREADS:-0}                   # CPU threads per model (0: all)
+      ML_MODEL_TTL: ${ML_MODEL_TTL:-300}             # seconds unused before a model gives its memory back (0: never)
+      ML_DEVICE: ${ML_DEVICE:-auto}                  # auto | cpu | gpu (an Intel GPU: see docker-compose.gpu.yml)
     volumes:
       - ${ML_MODEL_DIR:-ml-models}:/cache
     mem_limit: ${ML_MEMORY:-2g}

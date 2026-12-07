@@ -74,6 +74,18 @@ export interface LibraryStatus {
 }
 
 /** The ML add-on (Settings → Your photo library, GET /library/ml). */
+export interface MLSettings {
+  smart_search: boolean
+  faces: boolean
+  ocr: boolean
+  duplicates: boolean
+  search_language: 'english' | 'multilingual'
+  search_cutoff: number
+  face_match: number
+  face_min_group: number
+  duplicate_match: number
+}
+
 export interface MLStatus {
   driver: string
   configured: boolean
@@ -81,11 +93,17 @@ export interface MLStatus {
   error?: string
   url?: string
   version?: string
-  switches: { smart_search: boolean; faces: boolean; ocr: boolean }
-  addon?: Record<'embed' | 'faces' | 'ocr', { state: string; model: string; error?: string }>
+  switches: MLSettings
+  defaults: MLSettings
+  addon?: Partial<Record<'embed' | 'faces' | 'ocr' | 'multilingual', { state: string; model: string; loaded?: boolean; device?: string; error?: string }>>
   features?: Partial<Record<'smart_search' | 'faces' | 'ocr', Feature>>
-  progress?: { photos: number; done: Record<string, number>; queued: Record<string, number>; failed: Record<string, number>; people: number; faces: number }
+  progress?: { photos: number; done: Record<string, number>; queued: Record<string, number>; failed: Record<string, number>; people: number; faces: number; duplicates: number }
 }
+
+/** A face on a photo: its box in fractions of the picture (x1, y1, x2, y2). */
+export interface Face { id: string; box: [number, number, number, number]; person_id?: string; person_name?: string; manual?: boolean }
+
+export interface DuplicateGroup { id: string; assets: Asset[] }
 
 export interface ImmichCompat { version: string; tested: boolean; tested_min: string; tested_max: string }
 

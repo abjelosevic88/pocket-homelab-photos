@@ -20,14 +20,25 @@ import (
 
 // The add-on's features (each loaded, and switched on, on its own).
 const (
-	Embed = "embed" // smart search
-	Faces = "faces"
-	OCR   = "ocr"
+	Embed        = "embed" // smart search
+	Faces        = "faces"
+	OCR          = "ocr"
+	Multilingual = "multilingual" // words in other languages for smart search (loaded when first asked for)
+)
+
+// Languages smart search reads words in.
+const (
+	English     = "english"
+	AnyLanguage = "multilingual"
 )
 
 // ErrUnavailable is the add-on not answering, or the feature not loaded there:
 // the work waits, nothing is counted as failed.
 var ErrUnavailable = errors.New("the ML add-on isn't answering")
+
+// ErrLoading is a model being fetched or loaded for its first use: this one
+// request can't be answered yet, the add-on itself is fine.
+var ErrLoading = errors.New("the ML add-on is loading that model")
 
 // Client is the add-on at one address.
 type Client struct {
@@ -43,14 +54,18 @@ func New(addr, token string) *Client {
 
 // FeatureState is one feature in /health.
 type FeatureState struct {
-	State string `json:"state"` // off | loading | ready | failed
-	Model string `json:"model"`
-	Error string `json:"error,omitempty"`
+	State  string `json:"state"` // off | loading | ready | failed
+	Model  string `json:"model"`
+	Loaded bool   `json:"loaded"`           // in memory now (it is let go when unused for a while)
+	Device string `json:"device,omitempty"` // cpu | gpu
+	Error  string `json:"error,omitempty"`
 }
 
 // Health is what the add-on has loaded.
 type Health struct {
 	Version  string                  `json:"version"`
+	Device   string                  `json:"device,omitempty"`    // what it was told: auto | cpu | gpu
+	ModelTTL float64                 `json:"model_ttl,omitempty"` // seconds unused before a model is let go
 	Features map[string]FeatureState `json:"features"`
 }
 
@@ -112,6 +127,9 @@ func (c *Client) do(ctx context.Context, method, path, ctype string, body []byte
 	}
 	defer res.Body.Close()
 	b, _ := io.ReadAll(io.LimitReader(res.Body, 32<<20))
+	if res.StatusCode == http.StatusServiceUnavailable && code(b) == "loading" {
+		return fmt.Errorf("%w: %s", ErrLoading, msg(b, res.Status))
+	}
 	if res.StatusCode == http.StatusServiceUnavailable || res.StatusCode == http.StatusBadGateway || res.StatusCode == http.StatusGatewayTimeout {
 		return fmt.Errorf("%w: %s", ErrUnavailable, msg(b, res.Status))
 	}
@@ -125,6 +143,14 @@ func (c *Client) do(ctx context.Context, method, path, ctype string, body []byte
 		return fmt.Errorf("ML add-on: unexpected answer: %w", err)
 	}
 	return nil
+}
+
+func code(b []byte) string {
+	var e struct {
+		Code string `json:"code"`
+	}
+	_ = json.Unmarshal(b, &e)
+	return e.Code
 }
 
 func msg(b []byte, status string) string {
@@ -163,9 +189,11 @@ func (c *Client) EmbedImage(ctx context.Context, jpeg []byte) ([]float32, string
 	return v.Embedding, v.Model, err
 }
 
-// EmbedText is the vector of words, to compare with pictures' vectors.
-func (c *Client) EmbedText(ctx context.Context, text string) ([]float32, string, error) {
-	b, _ := json.Marshal(map[string]string{"text": text})
+// EmbedText is the vector of words, to compare with pictures' vectors. The
+// language is English or AnyLanguage (a second model, loaded when first asked
+// for: ErrLoading until it is there).
+func (c *Client) EmbedText(ctx context.Context, text, language string) ([]float32, string, error) {
+	b, _ := json.Marshal(map[string]string{"text": text, "language": language})
 	var v vector
 	err := c.do(ctx, http.MethodPost, "/embed", "application/json", b, &v)
 	return v.Embedding, v.Model, err

@@ -135,6 +135,45 @@ type PersonPatch struct {
 	Name      *string `json:"name,omitempty"`
 	Hidden    *bool   `json:"hidden,omitempty"`
 	BirthDate *string `json:"birth_date,omitempty"` // "2019-04-02", "" clears it
+	// CoverAssetID is a photo of theirs whose face becomes their picture.
+	CoverAssetID *string `json:"cover_asset_id,omitempty"`
+}
+
+// Face is a face on a photo: its box in fractions of the upright picture
+// (x1, y1, x2, y2) and who it is ("" nobody yet).
+type Face struct {
+	ID         string     `json:"id"`
+	Box        [4]float64 `json:"box"`
+	PersonID   string     `json:"person_id,omitempty"`
+	PersonName string     `json:"person_name,omitempty"`
+	Manual     bool       `json:"manual,omitempty"` // placed or put on its person by hand
+}
+
+// FaceEditor is a library whose faces can be put right one by one (both
+// drivers): who a face is, a face it missed, something that isn't a face.
+type FaceEditor interface {
+	AssetFaces(ctx context.Context, assetID string) ([]Face, error)
+	// SetFacePerson puts a face on a person; "" leaves it on nobody (ErrNotSupported where the library can't).
+	SetFacePerson(ctx context.Context, faceID, personID string) (*Face, error)
+	// AddFace is a face drawn by hand on a photo, of a person.
+	AddFace(ctx context.Context, assetID string, box [4]float64, personID string) (*Face, error)
+	// RemoveFace says a face isn't one: it goes, and isn't found there again.
+	RemoveFace(ctx context.Context, faceID string) error
+	CreatePerson(ctx context.Context, name string) (*Person, error)
+}
+
+// DuplicateGroup is photos that look the same (nearly identical pictures).
+type DuplicateGroup struct {
+	ID     string  `json:"id"`
+	Assets []Asset `json:"assets"`
+}
+
+// Deduper is a library that finds photos that look the same.
+type Deduper interface {
+	Duplicates(ctx context.Context) ([]DuplicateGroup, error)
+	// ResolveDuplicates keeps some photos of a group and moves the others to the
+	// trash; the group is then done (keeping all says they aren't duplicates).
+	ResolveDuplicates(ctx context.Context, groupID string, keep, trash []string) error
 }
 
 // PeopleEditor is a library whose people can be hidden and merged (both
