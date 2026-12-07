@@ -16,7 +16,6 @@ import (
 	"sort"
 	"strconv"
 	"strings"
-	"syscall"
 	"time"
 
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/cloud"
@@ -544,14 +543,6 @@ func writeMultistatus(w io.Writer, list []davProp) {
 	}
 	b.WriteString("</D:multistatus>\n")
 	_, _ = io.WriteString(w, b.String())
-}
-
-func freeBytes(dir string) int64 {
-	var st syscall.Statfs_t
-	if syscall.Statfs(dir, &st) != nil {
-		return 0
-	}
-	return int64(st.Bavail) * int64(st.Bsize)
 }
 
 // davProppatch takes a file's date (getlastmodified, Win32LastModifiedTime) and says yes to the rest.
