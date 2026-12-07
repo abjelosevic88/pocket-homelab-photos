@@ -105,6 +105,17 @@ func Person(ctx context.Context, person string, src, dst library.Library, o Opti
 	if err != nil {
 		return nil, fmt.Errorf("read the stacks: %w", err)
 	}
+	// a stack left with one photo (Immich keeps those when the others go) has
+	// nothing to stack: it's left out and said so
+	kept := stacks[:0]
+	for _, st := range stacks {
+		if len(st.IDs) < 2 {
+			r.except("stack", st.ID, "", "a stack with only one photo in it: nothing to stack, the photo comes on its own")
+			continue
+		}
+		kept = append(kept, st)
+	}
+	stacks = kept
 	links, err := src.SharedLinks(ctx)
 	if err != nil {
 		links = nil
@@ -368,6 +379,13 @@ func verify(ctx context.Context, dst library.Library, ids []string, byID map[str
 // count counts the source the way the target counts itself.
 func count(assets []library.ExportAsset, people []library.Person, albums []library.ExportAlbum, stacks []library.Stack) library.MoveCounts {
 	var c library.MoveCounts
+	// a hidden video no picture points to comes out in the timeline (an exception says so)
+	pointed := map[string]bool{}
+	for _, a := range assets {
+		if a.LiveVideoID != "" {
+			pointed[a.LiveVideoID] = true
+		}
+	}
 	for _, a := range assets {
 		c.Assets++
 		if a.Kind == "video" {
@@ -375,7 +393,7 @@ func count(assets []library.ExportAsset, people []library.Person, albums []libra
 		} else {
 			c.Images++
 		}
-		if a.Hidden {
+		if a.Hidden && pointed[a.ID] {
 			c.LiveParts++
 		}
 		if a.LiveVideoID != "" {

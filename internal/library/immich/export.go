@@ -7,7 +7,9 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"net/url"
 	"strings"
+	"sync"
 
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
 )
@@ -97,12 +99,19 @@ func (l *Lib) ExportAssets(ctx context.Context, visit func(library.ExportAsset) 
 				if err := l.call(ctx, http.MethodPost, "/search/metadata", body, &v, "read your library", false); err != nil {
 					return fmt.Errorf("%s assets (trash %v): %w", vis, trashed, err)
 				}
+				var page []library.ExportAsset
 				for _, it := range v.Assets.Items {
 					if it.x.OwnerID != me || seen[it.ID] {
 						continue
 					}
 					seen[it.ID] = true
-					if err := visit(l.export(it, vis, trashed)); err != nil {
+					page = append(page, l.export(it, vis, trashed))
+				}
+				if err := l.readFaces(ctx, page); err != nil {
+					return err
+				}
+				for _, a := range page {
+					if err := visit(a); err != nil {
 						return err
 					}
 				}
@@ -146,6 +155,84 @@ func (l *Lib) export(it iExport, vis string, trashed bool) library.ExportAsset {
 		}
 	}
 	return a
+}
+
+// readFaces fills in each asset's faces, the ones on nobody counted. Immich's
+// search names the people in a photo but (since 2.x) leaves out where their faces
+// are, so every photo's faces are read on their own, a few at a time. A Live
+// Photo's hidden video has none: Immich only looks at the picture.
+func (l *Lib) readFaces(ctx context.Context, page []library.ExportAsset) error {
+	const workers = 8
+	var (
+		wg    sync.WaitGroup
+		mu    sync.Mutex
+		first error
+	)
+	next := make(chan int)
+	for w := 0; w < workers; w++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for i := range next {
+				faces, unassigned, err := l.facesOf(ctx, l.src(library.KindAsset, page[i].ID))
+				if err != nil {
+					mu.Lock()
+					if first == nil {
+						first = fmt.Errorf("faces of %s: %w", page[i].ID, err)
+					}
+					mu.Unlock()
+					continue
+				}
+				page[i].Faces, page[i].UnassignedFaces = faces, unassigned
+			}
+		}()
+	}
+	for i := range page {
+		if page[i].Hidden {
+			continue
+		}
+		mu.Lock()
+		stop := first != nil
+		mu.Unlock()
+		if stop {
+			break
+		}
+		next <- i
+	}
+	close(next)
+	wg.Wait()
+	return first
+}
+
+func (l *Lib) facesOf(ctx context.Context, id string) ([]library.ExportFace, int, error) {
+	var in []struct {
+		ImageWidth    float64 `json:"imageWidth"`
+		ImageHeight   float64 `json:"imageHeight"`
+		BoundingBoxX1 float64 `json:"boundingBoxX1"`
+		BoundingBoxY1 float64 `json:"boundingBoxY1"`
+		BoundingBoxX2 float64 `json:"boundingBoxX2"`
+		BoundingBoxY2 float64 `json:"boundingBoxY2"`
+		Person        *struct {
+			ID string `json:"id"`
+		} `json:"person"`
+	}
+	if err := l.call(ctx, http.MethodGet, "/faces?id="+url.QueryEscape(id), nil, &in, "read the faces in a photo", false); err != nil {
+		return nil, 0, err
+	}
+	var out []library.ExportFace
+	unassigned := 0
+	for _, f := range in {
+		if f.Person == nil || f.Person.ID == "" {
+			unassigned++
+			continue
+		}
+		if f.ImageWidth <= 0 || f.ImageHeight <= 0 {
+			continue
+		}
+		out = append(out, library.ExportFace{PersonID: l.pub(library.KindPerson, f.Person.ID),
+			X1: f.BoundingBoxX1 / f.ImageWidth, Y1: f.BoundingBoxY1 / f.ImageHeight, X2: f.BoundingBoxX2 / f.ImageWidth, Y2: f.BoundingBoxY2 / f.ImageHeight})
+	}
+	return out, unassigned, nil
 }
 
 // ExportAlbums reads the albums the person owns, with who they are shared with and every photo in them.
