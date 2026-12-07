@@ -6,10 +6,9 @@ package server
 // reads the answers. scripts/immich-live re-records them against a live Immich.
 
 import (
-	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
-	"errors"
 	"context"
 	"encoding/json"
+	"errors"
 	"net/http"
 	"net/http/httptest"
 	"reflect"
@@ -19,6 +18,7 @@ import (
 	"time"
 
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/immichcontract"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/store"
 )
 
