@@ -96,7 +96,11 @@ the catalog in SQLite, thumbnails and video made by libvips and ffmpeg, Live Pho
 that PhotoSync and similar apps understand ([docs/phone-backup.md](docs/phone-backup.md)), and backups are taken at one
 point in time ([docs/backups.md](docs/backups.md)). Albums can be shared with other people on the same Photos, place
 names come from an offline GeoNames list, and search falls back to names, places, cameras, descriptions, albums and
-people. An Immich library can be copied in with a dry run first that changes nothing
+people.
+
+**Switch later, either way.** Settings → Your photo library moves an install from Immich to the Pocket library or
+back: copy while everyone keeps working, read the report, accept what couldn't be carried, switch in a few
+minutes, and move back within 30 days if you change your mind. Links keep working
 ([docs/moving.md](docs/moving.md)).
 
 ## What it does
@@ -219,8 +223,10 @@ Everyone connects their Immich account under **Settings → Your photo library**
 or the login Pocket Core keeps for them). `IMMICH_PUBLIC_URL` is where sharing links open, so recipients need to reach
 it. Pocket Photos never changes an Immich that already has an administrator.
 
-Switching an install later: to move from the included Immich to yours, remove `COMPOSE_PROFILES` from `.env`, set
-`IMMICH_URL`, then stop the four `immich-*` services and run `docker compose up -d`.
+Switching an install later between the Pocket library and Immich: Settings → Your photo library
+([docs/moving.md](docs/moving.md)). To point an install from the included Immich at another Immich that holds the
+same library, remove `COMPOSE_PROFILES` from `.env`, set `IMMICH_URL`, then stop the four `immich-*` services and
+run `docker compose up -d`.
 
 On a Pocket Box, set `CORE_URL` and `CORE_REGISTRATION_KEY`: the app registers itself, people sign in with
 Pocket Core, and Pocket Files and Pocket Documents appear under *Sources* with nothing to configure — and so

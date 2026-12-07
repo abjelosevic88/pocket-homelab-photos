@@ -81,6 +81,17 @@ func (s *Server) handleDAV(w http.ResponseWriter, r *http.Request) {
 	ctx := context.WithValue(r.Context(), userKey, u)
 	r = r.WithContext(ctx)
 	switch r.Method {
+	case http.MethodPut, http.MethodDelete, "MOVE", "COPY":
+		// a switch between libraries pauses new photos for a few minutes: the phone sends them again
+		if paused, _ := s.writesPaused(); paused {
+			w.Header().Set("Retry-After", "120")
+			http.Error(w, "the library is being moved: try again in a few minutes", http.StatusServiceUnavailable)
+			return
+		}
+		s.moves.inflight.Add(1)
+		defer s.moves.inflight.Add(-1)
+	}
+	switch r.Method {
 	case http.MethodOptions:
 		w.Header().Set("DAV", "1, 2")
 		w.Header().Set("MS-Author-Via", "DAV")

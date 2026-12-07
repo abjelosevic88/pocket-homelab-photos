@@ -27,6 +27,7 @@ import (
 	"path/filepath"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
@@ -82,6 +83,7 @@ type Service struct {
 	renders chan struct{}
 	exif    *exifTool
 	now     func() time.Time
+	quiet   atomic.Bool // SetQuiet
 }
 
 // Open prepares LIBRARY_DIR and the catalog. It starts nothing: Start runs the jobs.
@@ -169,6 +171,10 @@ func (s *Service) Tools() map[string]bool {
 func (s *Service) WorkerLimits() Workers { return s.work }
 
 // Close stops the long-running helpers.
+// SetQuiet stops the library's own upkeep from changing it (emptying the
+// trash): an old library kept read-only after a switch.
+func (s *Service) SetQuiet(q bool) { s.quiet.Store(q) }
+
 func (s *Service) Close() {
 	if s.exif != nil {
 		s.exif.Close()

@@ -36,7 +36,7 @@ func nativeServer(t *testing.T) *Server {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { st.Close() })
-	cfg := &config.Config{DataDir: dir, AuthMode: "local", SessionTTL: time.Hour, LibraryDriver: library.DriverNative,
+	cfg := &config.Config{DataDir: dir, AuthMode: "local", SessionTTL: time.Hour, LibraryDriver: library.DriverNative, LibraryDriverSet: true,
 		LibraryDir: filepath.Join(dir, "library"), InboxEnabled: true, Timezone: "UTC", TrashFor: 30 * 24 * time.Hour, WatchAfter: "move", WatchEvery: time.Hour}
 	s := New(cfg, st, log, nil)
 	ctx, cancel := context.WithCancel(context.Background())

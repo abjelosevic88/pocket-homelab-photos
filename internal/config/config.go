@@ -59,6 +59,17 @@ type Config struct {
 	// install keeps the Immich mode it had: bundled when IMMICH_BUNDLED is set, else
 	// an Immich reached with each person's own key (IMMICH_URL or Pocket Core).
 	LibraryDriver string
+	// LibraryDriverSet: LIBRARY_DRIVER was given. Unset, a fresh install (no
+	// people yet, no Immich configured) starts on the Pocket library, and an
+	// install keeps the driver it started with; a switch in Settings → Library
+	// wins over both (it moved the photos).
+	LibraryDriverSet bool
+	// ImmichOriginals maps where Immich keeps originals inside its container to
+	// where this machine sees them (IMMICH_ORIGINALS=/data=/immich): a move from
+	// Immich then reads them from disk (hard-linked on the same disk).
+	ImmichOriginals string
+	// MoveKeepDays is how long the old library is kept, read-only, after a switch (30).
+	MoveKeepDays int
 
 	// The Pocket library (LIBRARY_DRIVER=native, docs/native-library.md).
 	LibraryDir       string        // LIBRARY_DIR: originals, pictures, playable videos (default DATA_DIR/library)
@@ -170,6 +181,8 @@ func Load() (*Config, error) {
 		ImmichPublicURL: strings.TrimRight(env("IMMICH_PUBLIC_URL", ""), "/"),
 		ImmichBundled:   bundledMode(env("IMMICH_BUNDLED", "")),
 		LibraryDriver:   strings.ToLower(strings.TrimSpace(env("LIBRARY_DRIVER", ""))),
+		ImmichOriginals: env("IMMICH_ORIGINALS", ""),
+		MoveKeepDays:    envInt("MOVE_KEEP_DAYS", 30),
 
 		LibraryDir:       env("LIBRARY_DIR", dataDir+"/library"),
 		NativeMetaJobs:   envInt("NATIVE_METADATA_WORKERS", 0),
@@ -201,6 +214,10 @@ func Load() (*Config, error) {
 	default:
 		return nil, fmt.Errorf("AUTH_MODE must be one of local, proxy, none (got %q)", c.AuthMode)
 	}
+	c.LibraryDriverSet = c.LibraryDriver != ""
+	if c.LibraryDriver == "" && c.ImmichBundled == "" && c.ImmichURL == "" && hasProfile(env("COMPOSE_PROFILES", ""), "immich") {
+		c.ImmichBundled = "auto" // the compose file's Immich runs: it is the library
+	}
 	switch c.LibraryDriver {
 	case "":
 		c.LibraryDriver = "immich-external"
@@ -208,18 +225,21 @@ func Load() (*Config, error) {
 			c.LibraryDriver = "immich-bundled"
 		}
 	case "immich-bundled":
+		if c.ImmichURL == "" {
+			c.ImmichURL = "http://immich-server:2283" // the compose file's Immich
+		}
 		if c.ImmichBundled == "" {
 			c.ImmichBundled = "auto" // only a fresh Immich, or one this app set up before
 		}
 	case "immich-external":
 		c.ImmichBundled = ""
 	case "native":
-		c.ImmichBundled = ""
+		// IMMICH_BUNDLED stays: an Immich add-on installed for a move to it
 	default:
 		return nil, fmt.Errorf("LIBRARY_DRIVER must be one of immich-bundled, immich-external, native (got %q)", c.LibraryDriver)
 	}
 	if c.ImmichBundled != "" && c.ImmichURL == "" {
-		return nil, fmt.Errorf("IMMICH_BUNDLED needs IMMICH_URL (the bundled Immich's address, e.g. http://immich-server:2283)")
+		c.ImmichURL = "http://immich-server:2283" // the compose file's Immich
 	}
 	switch c.NativeVideoAccel {
 	case "", "qsv", "vaapi":
@@ -230,6 +250,12 @@ func Load() (*Config, error) {
 	case "keep", "move", "delete":
 	default:
 		return nil, fmt.Errorf("WATCH_AFTER must be keep, move or delete (got %q)", c.WatchAfter)
+	}
+	if c.ImmichOriginals != "" && !strings.Contains(c.ImmichOriginals, "=") {
+		return nil, fmt.Errorf("IMMICH_ORIGINALS is IMMICH_PREFIX=LOCAL_DIR, e.g. /data=/immich (got %q)", c.ImmichOriginals)
+	}
+	if c.MoveKeepDays < 1 {
+		c.MoveKeepDays = 1
 	}
 	if c.TrashFor < 24*time.Hour {
 		c.TrashFor = 24 * time.Hour
@@ -248,3 +274,13 @@ func Load() (*Config, error) {
 
 // Addr returns host:port.
 func (c *Config) Addr() string { return fmt.Sprintf("%s:%d", c.Host, c.Port) }
+
+// hasProfile: is name one of the compose profiles (COMPOSE_PROFILES=a,b)?
+func hasProfile(profiles, name string) bool {
+	for _, p := range strings.Split(profiles, ",") {
+		if strings.TrimSpace(p) == name {
+			return true
+		}
+	}
+	return false
+}

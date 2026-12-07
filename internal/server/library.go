@@ -24,8 +24,12 @@ import (
 
 var errNoNative = errors.New("the Pocket library isn't open (LIBRARY_DIR)")
 
-// driver is where this install keeps its library (LIBRARY_DRIVER).
+// driver is where this install keeps its library: the driver a switch chose
+// (Settings → Library), else LIBRARY_DRIVER, else the one the install started with.
 func (s *Server) driver() string {
+	if d := s.drv.Load(); d != nil {
+		return *d
+	}
 	if d := s.cfg.LibraryDriver; d != "" {
 		return d
 	}
@@ -33,6 +37,32 @@ func (s *Server) driver() string {
 		return library.DriverImmichBundled
 	}
 	return library.DriverImmichExternal
+}
+
+// setDriver switches the library the whole install uses (a move's cutover).
+func (s *Server) setDriver(d string) { s.drv.Store(&d) }
+
+// immichSide is the Immich driver connections are made for: the active one, else
+// the Immich a move goes to or came from.
+func (s *Server) immichSide() string {
+	if d := s.driver(); library.IsImmich(d) {
+		return d
+	}
+	if d := s.otherImmich.Load(); d != nil {
+		return *d
+	}
+	return ""
+}
+
+// immichURL is the address of the Immich people's connections go to:
+// IMMICH_URL, or the one a move to "Immich I already run" gave.
+func (s *Server) immichURL() string {
+	if s.immichSide() == library.DriverImmichExternal {
+		if u := s.store.KV(context.Background(), store.KVLibraryImmichURL); u != "" {
+			return u
+		}
+	}
+	return s.cfg.ImmichURL
 }
 
 func (s *Server) idMap() library.IDMap {
@@ -62,7 +92,13 @@ func (s *Server) library(ctx context.Context, u *store.User) (library.Library, e
 }
 
 func (s *Server) immichLib(c *connection) *immich.Lib {
-	return immich.New(immich.Conn{Base: c.Base, Public: c.Public, Secret: c.Secret, Session: c.Kind == "session", Driver: s.driver()}, s.http, s.idMap())
+	return s.immichLibAs(c, s.driver())
+}
+
+// immichLibAs opens a person's Immich library as the given driver (a move's target or old library).
+func (s *Server) immichLibAs(c *connection, driver string) *immich.Lib {
+	return immich.New(immich.Conn{Base: c.Base, Public: c.Public, Secret: c.Secret, Session: c.Kind == "session", Driver: driver}, s.http, s.idMap()).
+		WithAdmin(s.immichAdminAuth)
 }
 
 // fingerprint names a person's way into their library, so what is kept for

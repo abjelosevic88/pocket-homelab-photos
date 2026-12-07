@@ -28,7 +28,7 @@ func testServer(t *testing.T, upstream string) *Server {
 		t.Fatal(e)
 	}
 	t.Cleanup(func() { st.Close() })
-	cfg := &config.Config{DataDir: dir, ImmichURL: upstream, AuthMode: "local", SessionTTL: time.Hour}
+	cfg := &config.Config{DataDir: dir, ImmichURL: upstream, AuthMode: "local", SessionTTL: time.Hour, LibraryDriver: "immich-external", LibraryDriverSet: true}
 	s := New(cfg, st, log, nil)
 	ctx, cancel := context.WithCancel(context.Background())
 	t.Cleanup(cancel)

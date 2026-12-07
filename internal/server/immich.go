@@ -47,7 +47,7 @@ func (s *Server) connection(ctx context.Context, u *store.User) (*connection, er
 		if e != nil {
 			return nil, e
 		}
-		base, e := apiBase(s.cfg.ImmichURL)
+		base, e := apiBase(s.immichURL())
 		if e != nil {
 			return nil, e
 		}
@@ -101,7 +101,7 @@ func (s *Server) handleConnection(w http.ResponseWriter, r *http.Request) {
 	}
 	c, e := s.connection(r.Context(), u)
 	if e != nil {
-		writeJSON(w, 200, map[string]any{"connected": false, "message": e.Error(), "server_configured": s.cfg.ImmichURL != "", "public_url": s.cfg.ImmichPublicURL, "core": s.core.Configured(), "bundled": s.bundledOn(), "driver": s.driver()})
+		writeJSON(w, 200, map[string]any{"connected": false, "message": e.Error(), "server_configured": s.immichURL() != "", "public_url": s.cfg.ImmichPublicURL, "core": s.core.Configured(), "bundled": s.bundledOn(), "driver": s.driver()})
 		return
 	}
 	user, e := s.immichLib(c).Me(r.Context())
@@ -110,10 +110,10 @@ func (s *Server) handleConnection(w http.ResponseWriter, r *http.Request) {
 		if errors.Is(e, library.ErrUnavailable) && strings.Contains(e.Error(), "rejected") {
 			msg = "Immich rejected this connection. Check your credentials and user.read permission."
 		}
-		writeJSON(w, 200, map[string]any{"connected": false, "message": msg, "server_configured": s.cfg.ImmichURL != "", "driver": s.driver()})
+		writeJSON(w, 200, map[string]any{"connected": false, "message": msg, "server_configured": s.immichURL() != "", "driver": s.driver()})
 		return
 	}
-	out := map[string]any{"connected": true, "user": user, "via": c.Via, "public_url": c.Public, "server_configured": s.cfg.ImmichURL != "", "core": s.core.Configured(), "bundled": s.bundledOn(), "driver": s.driver()}
+	out := map[string]any{"connected": true, "user": user, "via": c.Via, "public_url": c.Public, "server_configured": s.immichURL() != "", "core": s.core.Configured(), "bundled": s.bundledOn(), "driver": s.driver()}
 	if compat := s.immichCompat(r.Context(), c); compat != nil {
 		out["immich"] = compat // the version check behind the "hasn't been tested" banner
 	}
@@ -140,7 +140,7 @@ func (s *Server) handleConnect(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid connection")
 		return
 	}
-	base, e := apiBase(s.cfg.ImmichURL)
+	base, e := apiBase(s.immichURL())
 	if e != nil {
 		writeErr(w, 400, e.Error())
 		return

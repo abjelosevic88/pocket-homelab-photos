@@ -169,14 +169,29 @@ type iAlbum struct {
 	AlbumUsers            []struct {
 		Role string `json:"role"`
 		User struct {
+			ID    string `json:"id"`
 			Email string `json:"email"`
 			Name  string `json:"name"`
 		} `json:"user"`
 	} `json:"albumUsers"`
 	Owner *struct {
+		ID    string `json:"id"`
 		Email string `json:"email"`
 		Name  string `json:"name"`
 	} `json:"owner"`
+}
+
+// ownerID is the album's owner (Immich 3.x has no ownerId: the owner is the albumUsers entry with role owner).
+func (a iAlbum) ownerID() string {
+	if a.Owner != nil && a.Owner.ID != "" {
+		return a.Owner.ID
+	}
+	for _, u := range a.AlbumUsers {
+		if u.Role == "owner" {
+			return u.User.ID
+		}
+	}
+	return ""
 }
 
 func (l *Lib) album(a iAlbum) library.Album {

@@ -8,6 +8,7 @@ import { AddCloud } from '../../components/AddCloud'
 import { SOURCES } from '../../lib/nav'
 import { bytes, plural } from '../../lib/photos'
 import { Icon } from '../../components/icons'
+import { LibraryMove } from './move'
 import { Avatar, Confirm, CopyField, Field, Modal, NeedsCore, Segmented, SettingRow, Spinner, errMsg, useToast } from '../../components/ui'
 
 export function Section({ title, sub, actions, children }: { title: React.ReactNode; sub?: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode }) {
@@ -51,7 +52,7 @@ export function AppearanceTab() {
 }
 
 export function LibraryTab() {
-  const { connection, checkConnection, stats, albums, bump } = useApp()
+  const { connection, checkConnection, stats, albums, bump, user } = useApp()
   const { toast } = useToast()
   const [mode, setMode] = useState<'key' | 'password'>('key')
   const [form, setForm] = useState({ api_key: '', email: '', password: '' })
@@ -73,7 +74,8 @@ export function LibraryTab() {
   }
   const c = connection
   const quota = c?.user?.quota_bytes || 0
-  if (c?.driver === 'native') return <div className="stack loose"><PocketLibrary /><PhoneBackup /></div>
+  const admin = user?.role === 'admin'
+  if (c?.driver === 'native') return <div className="stack loose"><PocketLibrary /><PhoneBackup />{admin && <LibraryMove />}</div>
   return (
     <div className="stack loose">
       <Section title="Immich" sub="Originals, albums, faces, search and sharing all live in your Immich account. Photos never keeps copies."
@@ -127,6 +129,7 @@ export function LibraryTab() {
         <div className="stack tight"><div className="callout info"><Icon name="info" size={15} /><span>{c.core ? 'Use the Immich connection in Pocket Core, or set ' : 'Set '}<code>IMMICH_URL</code> on the Photos server to sign in directly.</span></div>{!c.core && <NeedsCore />}</div>
       )}
       <PhoneBackup immich />
+      {admin && <LibraryMove />}
     </div>
   )
 }

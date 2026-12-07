@@ -48,9 +48,13 @@ type Server struct {
 	adoptMu         sync.Mutex
 	adoptTried      map[int64]time.Time
 
-	bundled bundledState    // the Immich that comes with Pocket Photos
-	ids     *store.IDs      // Pocket's public IDs ↔ each library store's (internal/library)
-	native  *native.Service // the Pocket library, when LIBRARY_DRIVER=native
+	bundled     bundledState                           // the Immich that comes with Pocket Photos
+	ids         *store.IDs                             // Pocket's public IDs ↔ each library store's (internal/library)
+	native      *native.Service                        // the Pocket library, when LIBRARY_DRIVER=native
+	drv         atomic.Pointer[string]                 // the driver in use (a switch changes it while running)
+	otherImmich atomic.Pointer[string]                 // the Immich driver a move goes to or came from
+	moves       moveState                              // a move between drivers (libmove.go)
+	diskFree    func(dir string, reported int64) int64 // tests: the free disk a move sees
 	// openLibrary replaces how a person's library is opened (tests: another driver).
 	openLibrary func(context.Context, *store.User) (library.Library, error)
 	reregister  chan struct{} // tells Pocket Core the manifest again now (the driver changed)
@@ -72,11 +76,12 @@ func (s *Server) Bootstrap(ctx context.Context) error {
 	if err := s.core.Start(ctx); err != nil {
 		return err
 	}
-	s.log.Info("library", "driver", s.driver(), "mapped_ids", ids.Len())
 	n, err := s.store.CountUsers(ctx)
 	if err != nil {
 		return err
 	}
+	s.resolveDriver(ctx, n == 0)
+	s.log.Info("library", "driver", s.driver(), "mapped_ids", ids.Len())
 	if n == 0 && s.cfg.AdminEmail != "" && s.cfg.AdminPassword != "" {
 		if len(s.cfg.AdminPassword) < 8 {
 			return errors.New("ADMIN_PASSWORD must have at least 8 characters")
@@ -102,6 +107,7 @@ func (s *Server) Bootstrap(ctx context.Context) error {
 			return fmt.Errorf("the Pocket library: %w", err)
 		}
 	}
+	s.resumeMoves(ctx) // a move between drivers goes on after a restart (libmove.go)
 	if s.cfg.WatchDir != "" {
 		go s.watchLoop(ctx)
 	}
@@ -139,6 +145,8 @@ func (s *Server) services() []core.ServiceUse {
 	out := []core.ServiceUse{}
 	if library.IsImmich(s.driver()) {
 		out = append(out, core.ServiceUse{Type: "immich", Reason: "Your photo library, albums, search and memories"})
+	} else if s.immichSide() == library.DriverImmichExternal {
+		out = append(out, core.ServiceUse{Type: "immich", Reason: "Your photo library is moving to Immich (or was moved from it, and is kept a while)"})
 	}
 	return append(out, core.ServiceUse{Type: "nextcloud", Reason: "Index the photos in your Nextcloud, see them on the map and import the ones you pick"})
 }
@@ -195,6 +203,7 @@ func (s *Server) Router() http.Handler {
 	r.Post("/app-signin", s.handleAppSigninAllow)
 	s.davRoutes(r) // the phone inbox (inbox.go): its own sign-in, never a cookie
 	r.Route("/api/v1", func(r chi.Router) {
+		r.Use(s.writeGate) // a switch between libraries pauses changes for a few minutes (libmove.go)
 		r.Get("/auth/status", s.handleAuthStatus)
 		r.Post("/client-error", s.handleClientError)
 		r.Post("/auth/login", s.handleLogin)
@@ -232,6 +241,7 @@ func (s *Server) Router() http.Handler {
 			r.Post("/clouds/{id}/scan", s.handleScanCloud)
 			r.Handle("/immich/*", http.HandlerFunc(s.handleImmich))
 			s.photosRoutes(r)
+			s.moveRoutes(r)
 			r.Get("/photos", s.handlePhotosList)
 			r.Get("/photos/{id}", s.handlePhotoGet)
 			r.Get("/photos/{id}/picture", s.handlePhotoPicture)
@@ -345,4 +355,39 @@ func (s *Server) handleClientError(w http.ResponseWriter, r *http.Request) {
 	}
 	s.log.Warn("web app crashed", "user", who, "where", in.Where, "url", in.URL, "message", in.Message, "stack", in.Stack, "component", in.Component, "agent", in.Agent)
 	w.WriteHeader(http.StatusNoContent)
+}
+
+// resolveDriver decides the library the install uses: the one a switch chose
+// (Settings → Library) wins; else LIBRARY_DRIVER; else the one the install
+// started with. A fresh install (nobody yet) with no Immich configured starts
+// on the Pocket library.
+func (s *Server) resolveDriver(ctx context.Context, fresh bool) {
+	if d := s.store.KV(ctx, store.KVLibraryDriver); d != "" {
+		if s.cfg.LibraryDriverSet && d != s.cfg.LibraryDriver {
+			s.log.Warn("library: LIBRARY_DRIVER is ignored, the library was moved in Settings → Library", "LIBRARY_DRIVER", s.cfg.LibraryDriver, "driver", d)
+		}
+		s.setDriver(d)
+		return
+	}
+	if s.cfg.LibraryDriverSet {
+		s.setDriver(s.cfg.LibraryDriver)
+		return
+	}
+	if d := s.store.KV(ctx, store.KVLibraryFirstDriver); d != "" {
+		s.setDriver(d)
+		return
+	}
+	d := s.cfg.LibraryDriver
+	if s.cfg.ImmichURL == "" && s.cfg.ImmichBundled == "" {
+		if fresh {
+			d = library.DriverNative
+		} else {
+			// in use before the driver choice, under a compose file that pointed at its own
+			// Immich by default: keep that
+			s.cfg.ImmichURL, s.cfg.ImmichBundled, d = "http://immich-server:2283", "auto", library.DriverImmichBundled
+			s.log.Info("library: no Immich configured, keeping the compose file's own Immich this install used")
+		}
+	}
+	_ = s.store.SetKV(ctx, store.KVLibraryFirstDriver, d)
+	s.setDriver(d)
 }

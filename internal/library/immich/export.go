@@ -70,6 +70,15 @@ func (l *Lib) myID(ctx context.Context) (string, error) {
 // ExportAssets reads every photo and video the person owns: on the timeline,
 // archived, hidden (a Live Photo's moving part), each in and out of the trash.
 func (l *Lib) ExportAssets(ctx context.Context, visit func(library.ExportAsset) error) error {
+	return l.exportAssets(ctx, visit, true)
+}
+
+// ExportAssetsLight is ExportAssets without the face boxes (one call per photo saved).
+func (l *Lib) ExportAssetsLight(ctx context.Context, visit func(library.ExportAsset) error) error {
+	return l.exportAssets(ctx, visit, false)
+}
+
+func (l *Lib) exportAssets(ctx context.Context, visit func(library.ExportAsset) error, faces bool) error {
 	me, err := l.myID(ctx)
 	if err != nil {
 		return err
@@ -107,8 +116,10 @@ func (l *Lib) ExportAssets(ctx context.Context, visit func(library.ExportAsset) 
 					seen[it.ID] = true
 					page = append(page, l.export(it, vis, trashed))
 				}
-				if err := l.readFaces(ctx, page); err != nil {
-					return err
+				if faces {
+					if err := l.readFaces(ctx, page); err != nil {
+						return err
+					}
 				}
 				for _, a := range page {
 					if err := visit(a); err != nil {
@@ -251,7 +262,11 @@ func (l *Lib) ExportAlbums(ctx context.Context) ([]library.ExportAlbum, error) {
 	}
 	var out []library.ExportAlbum
 	for _, raw := range in {
-		if raw.OwnerID != "" && raw.OwnerID != me {
+		owner := raw.OwnerID
+		if owner == "" {
+			owner = raw.ownerID()
+		}
+		if owner != "" && owner != me {
 			continue // shared with them: it moves with its owner
 		}
 		al, err := l.Album(ctx, l.pub(library.KindAlbum, raw.ID))

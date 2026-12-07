@@ -5,6 +5,7 @@ import (
 	"crypto/sha1"
 	"database/sql"
 	"encoding/hex"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -231,6 +232,7 @@ func (l *Lib) ImportAlbum(ctx context.Context, a library.ExportAlbum) ([]string,
 		return nil, err
 	}
 	var problems []string
+	keep := map[int64]bool{}
 	for _, m := range a.Members {
 		if m.Role == "owner" {
 			continue
@@ -252,9 +254,28 @@ func (l *Lib) ImportAlbum(ctx context.Context, a library.ExportAlbum) ([]string,
 			ON CONFLICT(album_id, user_id) DO UPDATE SET role=excluded.role`, id, uid, role, now); err != nil {
 			return problems, err
 		}
+		keep[uid] = true
+	}
+	// a later run: people taken off the album in the source come off here too
+	if rows, err := l.s.r.QueryContext(ctx, `SELECT user_id FROM native_album_members WHERE album_id=?`, id); err == nil {
+		var drop []int64
+		for rows.Next() {
+			var uid int64
+			if rows.Scan(&uid) == nil && !keep[uid] {
+				drop = append(drop, uid)
+			}
+		}
+		rows.Close()
+		for _, uid := range drop {
+			if _, err := l.s.w.ExecContext(ctx, `DELETE FROM native_album_members WHERE album_id=? AND user_id=?`, id, uid); err != nil {
+				return problems, err
+			}
+		}
 	}
 	missing := 0
+	wanted := map[string]bool{}
 	for _, aid := range l.s.resolve(ctx, a.AssetIDs) {
+		wanted[aid] = true
 		res, err := l.s.w.ExecContext(ctx, `INSERT OR IGNORE INTO native_album_assets(album_id, asset_id, added_by, added_at)
 			SELECT ?, id, ?, ? FROM native_assets WHERE id=?`, id, l.u.ID, now, aid)
 		if err != nil {
@@ -270,6 +291,22 @@ func (l *Lib) ImportAlbum(ctx context.Context, a library.ExportAlbum) ([]string,
 	}
 	if missing > 0 {
 		problems = append(problems, fmt.Sprintf("%d of its photos didn't come over", missing))
+	}
+	// a later run: photos taken out of the album in the source come out here too
+	if rows, err := l.s.r.QueryContext(ctx, `SELECT asset_id FROM native_album_assets WHERE album_id=?`, id); err == nil {
+		var drop []string
+		for rows.Next() {
+			var aid string
+			if rows.Scan(&aid) == nil && !wanted[aid] {
+				drop = append(drop, aid)
+			}
+		}
+		rows.Close()
+		for _, aid := range drop {
+			if _, err := l.s.w.ExecContext(ctx, `DELETE FROM native_album_assets WHERE album_id=? AND asset_id=?`, id, aid); err != nil {
+				return problems, err
+			}
+		}
 	}
 	if a.CoverID != "" {
 		_, _ = l.s.w.ExecContext(ctx, `UPDATE native_albums SET cover_id=? WHERE id=? AND EXISTS (SELECT 1 FROM native_assets WHERE id=?)`, a.CoverID, id, a.CoverID)
@@ -304,6 +341,9 @@ func (l *Lib) ImportStack(ctx context.Context, st library.Stack) ([]string, erro
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, `INSERT INTO native_stacks(id, owner_id, primary_id, created_at) VALUES(?,?,?,?)
 		ON CONFLICT(id) DO UPDATE SET primary_id=excluded.primary_id`, id, l.u.ID, primary, l.s.stamp()); err != nil {
+		return problems, err
+	}
+	if _, err := tx.ExecContext(ctx, `UPDATE native_assets SET stack_id=NULL WHERE stack_id=?`, id); err != nil {
 		return problems, err
 	}
 	for _, aid := range have {
@@ -518,4 +558,47 @@ func (l *Lib) ExportPeople(ctx context.Context) ([]library.Person, error) {
 		return nil, err
 	}
 	return all.Items, nil
+}
+
+// ---- viewer edits kept as instructions (library.EditKeeper) ----
+
+var _ library.EditKeeper = (*Lib)(nil)
+
+// KeepEdits keeps a moved-in photo's viewer edits in Pocket's own format. The
+// Pocket library doesn't apply them (a rendered copy is stacked on the photo);
+// a move to a library that has viewer edits puts them back.
+func (l *Lib) KeepEdits(ctx context.Context, assetID string, edits []library.Edit) error {
+	id := l.s.resolve(ctx, []string{assetID})[0]
+	if _, err := l.own(ctx, id); err != nil {
+		return err
+	}
+	if len(edits) == 0 {
+		_, err := l.s.w.ExecContext(ctx, `DELETE FROM native_edits WHERE asset_id=?`, id)
+		return err
+	}
+	b, err := json.Marshal(edits)
+	if err != nil {
+		return err
+	}
+	_, err = l.s.w.ExecContext(ctx, `INSERT INTO native_edits(asset_id, edits, updated_at) VALUES(?,?,?)
+		ON CONFLICT(asset_id) DO UPDATE SET edits=excluded.edits, updated_at=excluded.updated_at`, id, string(b), l.s.stamp())
+	return err
+}
+
+// KeptEdits are the instructions KeepEdits kept (none: nil).
+func (l *Lib) KeptEdits(ctx context.Context, assetID string) ([]library.Edit, error) {
+	id := l.s.resolve(ctx, []string{assetID})[0]
+	if _, err := l.own(ctx, id); err != nil {
+		return nil, err
+	}
+	var raw string
+	err := l.s.qr(ctx, `SELECT edits FROM native_edits WHERE asset_id=?`, id).Scan(&raw)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, nil
+	}
+	if err != nil {
+		return nil, err
+	}
+	var out []library.Edit
+	return out, json.Unmarshal([]byte(raw), &out)
 }

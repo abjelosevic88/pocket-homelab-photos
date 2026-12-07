@@ -314,3 +314,45 @@ type MoveCounts struct {
 type MoveCounter interface {
 	MoveCounts(ctx context.Context) (MoveCounts, error)
 }
+
+// ---- moving both ways (phase 5): what a target may also do ----
+
+// LightExporter reads a person's photos without their face boxes (quicker:
+// the mover reads a target this way to see what it holds already).
+type LightExporter interface {
+	ExportAssetsLight(ctx context.Context, visit func(ExportAsset) error) error
+}
+
+// Settler is a target that works on what it took in after the copy (Immich
+// makes its pictures, reads metadata and finds faces): Settle waits until that
+// work is done or ctx ends. progress gets a line now and then.
+type Settler interface {
+	Settle(ctx context.Context, progress func(string)) error
+}
+
+// FaceMatch is one person of the source with their face boxes, photo by photo.
+type FaceMatch struct {
+	Person Person
+	Faces  map[string][]ExportFace // asset ID → this person's boxes on it
+}
+
+// FaceMatcher is a target that finds faces itself (Immich): the people are put
+// back by matching the source's face boxes to the faces it found. What can't be
+// matched comes back as problems (one line each).
+type FaceMatcher interface {
+	MatchPeople(ctx context.Context, people []FaceMatch) (problems []string, err error)
+}
+
+// EditKeeper is a library that keeps viewer edits as instructions it doesn't
+// apply itself (the Pocket library, until it has viewer edits): a moved-in
+// edited photo comes with a rendered copy stacked on it, and the instructions
+// are kept so a move back can apply them again.
+type EditKeeper interface {
+	KeepEdits(ctx context.Context, assetID string, edits []Edit) error
+	KeptEdits(ctx context.Context, assetID string) ([]Edit, error)
+}
+
+// SharedLinkImporter is a target that can take a shared link in under the ID it was published with.
+type SharedLinkImporter interface {
+	ImportSharedLink(ctx context.Context, l SharedLink) error
+}

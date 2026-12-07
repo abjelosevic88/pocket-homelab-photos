@@ -18,6 +18,7 @@ import (
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/config"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/library/native"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/store"
 	_ "modernc.org/sqlite"
 )
 
@@ -73,9 +74,12 @@ func runBackupBegin(args []string) {
 		defer f.Close()
 		w = f
 	}
-	m := bundleManifest{Format: "pocket-photos-backup/1", App: version, Driver: cfg.LibraryDriver, Created: time.Now().UTC(), Originals: *withOriginals}
+	driver := st.LibraryDriver(ctx, cfg.LibraryDriver, cfg.LibraryDriverSet)
+	m := bundleManifest{Format: "pocket-photos-backup/1", App: version, Driver: driver, Created: time.Now().UTC(), Originals: *withOriginals}
 	var svc *native.Service
-	if cfg.LibraryDriver == library.DriverNative {
+	// the Pocket library is in the backup when it is the library, and also while
+	// it is a move's target or the old library kept after a switch
+	if driver == library.DriverNative || hasNative(st) {
 		var err error
 		svc, err = native.OpenCatalog(native.Options{Dir: cfg.LibraryDir, W: st.DB, R: st.Read, Log: log})
 		if err != nil {
@@ -87,8 +91,12 @@ func runBackupBegin(args []string) {
 		}
 		m.Hold, m.HoldExpires, m.LibraryDir = h.ID, &h.Expires, svc.Dir()
 		fmt.Fprintf(os.Stderr, "hold %s until %s\n", h.ID, h.Expires.Format(time.RFC3339))
-	} else {
-		m.Note = "the photos are in Immich (" + cfg.LibraryDriver + "): this is Pocket Photos' own part (catalog, ID map, secret.key); back up Immich's database and media as a matched pair"
+	}
+	if driver != library.DriverNative {
+		m.Note = "the photos are in Immich (" + driver + "): this is Pocket Photos' own part (catalog, ID map, secret.key); back up Immich's database and media as a matched pair"
+		if svc != nil {
+			m.Note += "; the Pocket library kept next to it (a move) is in this backup too"
+		}
 	}
 	release := func() {
 		if svc != nil && m.Hold != "" {
@@ -154,7 +162,7 @@ func runBackupEnd(args []string) {
 	_ = fs.Parse(args)
 	cfg, log, st := mustLoad()
 	defer st.Close()
-	if cfg.LibraryDriver != library.DriverNative {
+	if st.LibraryDriver(context.Background(), cfg.LibraryDriver, cfg.LibraryDriverSet) != library.DriverNative && !hasNative(st) {
 		fmt.Fprintln(os.Stderr, "no holds: the library is in Immich")
 		return
 	}
@@ -297,7 +305,7 @@ func runRestore(args []string) {
 		}
 	}
 	fmt.Fprintf(os.Stderr, "restored the catalog of %s (driver %s, %d originals)\n", m.Created.Format(time.RFC3339), m.Driver, len(m.Entries))
-	if m.Driver != library.DriverNative {
+	if m.Driver != library.DriverNative && len(m.Entries) == 0 {
 		return
 	}
 	verify(cfg.DBPath, cfg.LibraryDir)
@@ -384,4 +392,12 @@ func must(err error) {
 func fail(what string, err error) {
 	fmt.Fprintf(os.Stderr, "%s: %v\n", what, err)
 	os.Exit(1)
+}
+
+// hasNative says whether the Pocket library holds anything (it may while the
+// install uses Immich: a move's target, or the old library after a switch).
+func hasNative(st *store.Store) bool {
+	var n int
+	_ = st.DB.QueryRow(`SELECT COUNT(1) FROM native_assets`).Scan(&n)
+	return n > 0
 }

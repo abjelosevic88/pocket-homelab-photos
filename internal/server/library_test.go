@@ -264,7 +264,9 @@ func (m *memLib) Features(context.Context) (library.Features, error) {
 		core.PhotoFeatureViewerEdits: {Status: core.PhotoFeatureUnsupported},
 	}}, nil
 }
-func (m *memLib) Albums(context.Context) ([]library.Album, error) { return nil, library.ErrNotSupported }
+func (m *memLib) Albums(context.Context) ([]library.Album, error) {
+	return nil, library.ErrNotSupported
+}
 
 // On a library that isn't Immich the legacy alias serves only what stored
 // addresses need (a photo's thumbnail and original), each person's own, and
@@ -431,6 +433,7 @@ func TestUpgradeKeepsEveryConnectionKind(t *testing.T) {
 		_, ts := recordedImmich(t)
 		s := testServer(t, ts.URL)
 		s.cfg.ImmichBundled = "true"
+		s.setDriver(library.DriverImmichBundled)
 		if err := s.setupBundled(context.Background()); err != nil {
 			t.Fatal(err)
 		}
@@ -506,12 +509,12 @@ func TestManifestFollowsTheDriver(t *testing.T) {
 		return false
 	}
 	for _, d := range []string{library.DriverImmichExternal, library.DriverImmichBundled} {
-		s.cfg.LibraryDriver = d
+		s.setDriver(d)
 		if !has() {
 			t.Fatalf("%s: no immich service", d)
 		}
 	}
-	s.cfg.LibraryDriver = library.DriverNative
+	s.setDriver(library.DriverNative)
 	if has() {
 		t.Fatal("native still asks Core for Immich keys")
 	}

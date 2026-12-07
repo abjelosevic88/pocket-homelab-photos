@@ -41,6 +41,8 @@ type Lib struct {
 	http *http.Client
 	ids  library.IDMap
 	inst string
+	// admin signs in as Immich's administrator (WithAdmin), for Settle; nil: not known
+	admin func(context.Context) (string, error)
 }
 
 // New opens a person's library in Immich. client must not follow redirects

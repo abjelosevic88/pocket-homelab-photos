@@ -80,7 +80,7 @@ func (s *Service) upkeep(ctx context.Context) {
 		if err := s.FlushDeferred(ctx); err != nil {
 			s.log.Warn("library: deletions held for a backup", "error", err)
 		}
-		if time.Since(last) > time.Hour {
+		if time.Since(last) > time.Hour && !s.quiet.Load() {
 			last = time.Now()
 			s.CatchUp(ctx, false)
 			if n, err := s.EmptyTrash(ctx); err != nil {

@@ -44,7 +44,9 @@ func (s *Server) watchLoop(ctx context.Context) {
 	st := &watchState{last: map[string]watchSeen{}, warned: map[string]bool{}}
 	s.log.Info("watched folder", "dir", s.cfg.WatchDir, "after", s.cfg.WatchAfter, "every", s.cfg.WatchEvery)
 	for {
-		if err := s.watchPass(ctx, st); err != nil && ctx.Err() == nil {
+		if paused, _ := s.writesPaused(); paused {
+			// a switch between libraries: the files wait in the folder
+		} else if err := s.watchPass(ctx, st); err != nil && ctx.Err() == nil {
 			s.log.Warn("watched folder", "error", err)
 		}
 		select {

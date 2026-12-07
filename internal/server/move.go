@@ -36,6 +36,7 @@ func (s *Server) PrepareForMove(ctx context.Context) error {
 		return err
 	}
 	s.ids = ids
+	s.resolveDriver(ctx, false)
 	return nil
 }
 

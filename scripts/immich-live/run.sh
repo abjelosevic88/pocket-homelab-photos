@@ -8,6 +8,8 @@
 #   run.sh upgrade FROM_SERVER FROM_ML TO_SERVER TO_ML
 #                                             fill a library at FROM, upgrade it to TO the way an install
 #                                             would (guard included), check everything is still there
+#   run.sh move                               the library move rehearsal (two people, Immich → Pocket library
+#                                             → Immich) in a container with the Pocket library's tools
 #   run.sh up [SERVER_IMAGE ML_IMAGE] | down  start / remove the test stack (volumes included)
 #
 # Images are full references (repo:tag@sha256:…). Exit status 0 = passed. Needs docker, jq, go.
@@ -88,6 +90,16 @@ contract_and_pocket() { # [record]
   gotest ./internal/server '^TestLiveImmich' IMMICH_LIVE_URL="http://127.0.0.1:$PORT" IMMICH_CONTRACT_STATE="$state" || return 1
 }
 
+move_rehearsal() { # TestLiveImmichMove needs libvips/exiftool/ffmpeg: the same container as make test-native
+  local state="$STATE_DIR/contract-state.json"
+  gotest ./internal/immichcontract '^TestLive$' IMMICH_CONTRACT_URL="http://127.0.0.1:$PORT" IMMICH_CONTRACT_STATE="$state" || return 1
+  log "moving a two-person library to the Pocket library and back"
+  docker run --rm --network host -v "$REPO:/src" -v "$HOME/go/pkg/mod:/go/pkg/mod" -v "$STATE_DIR:/state" -w /src \
+    -e IMMICH_LIVE_URL="http://127.0.0.1:$PORT" -e IMMICH_LIVE_MOVE=1 -e IMMICH_CONTRACT_STATE=/state/contract-state.json \
+    golang:1.26-alpine sh -c 'apk add -q --no-cache vips-tools vips-heif exiftool libraw-tools ffmpeg x265 >/dev/null && mkdir -p web/dist &&
+      go test ./internal/server/ -run "^TestLiveImmichMove$" -count=1 -v -timeout 60m'
+}
+
 # sourced (rehearse-rollback.sh): only the functions above
 [[ "${BASH_SOURCE[0]}" != "$0" ]] && return 0
 
@@ -99,6 +111,10 @@ case "$cmd" in
     take_lock
     down; trap down EXIT
     up "$@" && contract_and_pocket ;;
+  move)
+    take_lock
+    down; trap down EXIT
+    up && move_rehearsal ;;
   record)
     take_lock
     down; trap down EXIT
@@ -119,5 +135,5 @@ case "$cmd" in
     gotest ./internal/immichcontract '^TestLive$' IMMICH_CONTRACT_URL="http://127.0.0.1:$PORT" IMMICH_CONTRACT_STATE="$state" IMMICH_CONTRACT_RECHECK=1
     log "Pocket Photos' own code against the upgraded library"
     gotest ./internal/server '^TestLiveImmich' IMMICH_LIVE_URL="http://127.0.0.1:$PORT" IMMICH_CONTRACT_STATE="$state" IMMICH_LIVE_UPGRADED=1 ;;
-  *) sed -n '2,14p' "$0"; exit 2 ;;
+  *) sed -n '2,16p' "$0"; exit 2 ;;
 esac

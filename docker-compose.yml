@@ -1,7 +1,12 @@
-# Pocket Photos — your photo library, on top of Immich. Go + SQLite.
+# Pocket Photos — your photo library. Go + SQLite. It keeps the library itself (the
+# Pocket library) or on top of Immich; you choose once, and can move later in
+# Settings → Library (docs/moving.md).
 #
+# Pocket library:       docker compose up -d
+#   just the app; photos are kept in ./data/library (LIBRARY_DIR). Phones back up with the
+#   Pocket Photos app or any WebDAV app.
 # With its own Immich:  COMPOSE_PROFILES=immich docker compose up -d
-#   (or COMPOSE_PROFILES=immich in .env, as in .env.example and Pocket Core's installer)
+#   (or COMPOSE_PROFILES=immich in .env, as Pocket Core's installer writes for this choice)
 #   starts the app and Immich (server, machine learning, database, Redis). Pocket Photos
 #   makes Immich's administrator by itself and gives everyone who uses it an Immich
 #   account of their own; photos are kept in PHOTOS_FOLDER (default ./photos). Immich has
@@ -9,6 +14,8 @@
 # With your Immich:     IMMICH_URL=http://your-immich:2283 docker compose up -d
 #   starts only the app; everyone connects their own Immich account (API key or
 #   password). An Immich that already has an administrator is never changed.
+# LIBRARY_DRIVER (native, immich-bundled, immich-external) says it outright; without it the
+# choice follows the lines above. An install that already has a library keeps the one it has.
 services:
   pocket-photos:
     image: ghcr.io/abjelosevic88/pocket-homelab-photos:latest
@@ -19,9 +26,11 @@ services:
     environment:
       TZ: ${TZ:-UTC}
       BASE_URL: ${BASE_URL:-}
-      IMMICH_URL: ${IMMICH_URL:-http://immich-server:2283}   # how Photos reaches Immich (the one below, or yours)
+      LIBRARY_DRIVER: ${LIBRARY_DRIVER:-}                    # native, immich-bundled or immich-external (see above)
+      COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}                # "immich": the Immich below is the library
+      IMMICH_URL: ${IMMICH_URL:-}                            # your Immich (empty: the one below, with the immich profile)
       # auto: set up a fresh Immich (the one below); leave one that has an administrator alone
-      IMMICH_BUNDLED: ${IMMICH_BUNDLED:-auto}
+      IMMICH_BUNDLED: ${IMMICH_BUNDLED:-}
       IMMICH_PUBLIC_URL: ${IMMICH_PUBLIC_URL:-}              # where shared links open in a browser
       # Set both to skip the first-run setup screen and create the admin directly:
       # ADMIN_EMAIL: ${ADMIN_EMAIL}
@@ -36,8 +45,14 @@ services:
       # MICROSOFT_CLIENT_SECRET: …
       # DROPBOX_APP_KEY: …
       # DROPBOX_APP_SECRET: …
+      # MOVE_KEEP_DAYS: 30              # after a move, the old library is kept (read-only) this long
+      # Moving from the Immich below to the Pocket library reads Immich's files from disk
+      # (instead of downloading them) when Photos sees its folder; they are hard-linked, not
+      # copied, when that folder and LIBRARY_DIR are inside one mount:
+      # IMMICH_ORIGINALS: /data=/immich-photos
     volumes:
-      - ./data:/data                    # database, secret.key, backups
+      - ./data:/data                    # database, secret.key, backups, the Pocket library (library/)
+      # - ${PHOTOS_FOLDER:-./photos}:/immich-photos:ro   # with IMMICH_ORIGINALS above
     depends_on:
       immich-server:
         condition: service_started
