@@ -26,6 +26,7 @@ The types and paths are in Pocket Core's SDK, `sdk/photos.go` (copied into `thir
 | `GET /api/v1/photos/assets/{id}/thumbnail?size=thumbnail\|preview\|fullsize` | A JPEG or WebP the browser can show, also for HEIC and RAW originals |
 | `GET /api/v1/photos/assets/{id}/original`, `/video` | The original, the playable video; byte ranges kept |
 | `GET/PUT/DELETE /api/v1/photos/assets/{id}/edits` | Non-destructive edits (`crop`, `rotate`, `mirror`) |
+| `POST /api/v1/photos/assets/check` | `{checksums: [SHA-1 hex]}` (up to 5000) → `{have: {sha1: id}}`: what the library already has (the trash too), so the phone app sends only new files. Immich: `bulk-upload-check`. |
 | `POST /api/v1/photos/stacks` | `{ids, primary_id?}`: stack edited copies on the photo they came from |
 | `POST /api/v1/photos/download` | `{ids}` → a zip |
 | `/api/v1/photos/albums…` | List, read, create, rename, delete; `POST/DELETE …/{id}/assets {ids}` → `{done, failed}` |

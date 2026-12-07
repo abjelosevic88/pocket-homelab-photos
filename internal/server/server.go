@@ -190,12 +190,15 @@ func (s *Server) Router() http.Handler {
 		})
 	}
 	r.Get("/pocket-ask.js", s.core.AskWidget("photos"))
+	r.Get("/app-signin", s.handleAppSignin) // the iPhone app's sign-in (app_signin.go)
+	r.Post("/app-signin", s.handleAppSigninAllow)
 	s.davRoutes(r) // the phone inbox (inbox.go): its own sign-in, never a cookie
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Get("/auth/status", s.handleAuthStatus)
 		r.Post("/client-error", s.handleClientError)
 		r.Post("/auth/login", s.handleLogin)
 		r.Post("/auth/setup", s.handleSetup)
+		r.Post("/auth/app/exchange", s.handleAppExchange)
 		r.Get("/auth/oidc/start", s.handleOIDCStart)
 		r.Get("/auth/oidc/callback", s.handleOIDCCallback)
 		r.Group(func(r chi.Router) {

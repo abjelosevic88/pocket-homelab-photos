@@ -129,6 +129,13 @@ type PeopleQuery struct {
 	Hidden     bool
 }
 
+// Checker is a library that can say which files it already has before they
+// are sent: SHA-1 checksums (40 hex digits) in, checksum → photo ID out for
+// those it holds (the trash included). The phone app asks before uploading.
+type Checker interface {
+	Have(ctx context.Context, sha1s []string) (map[string]string, error)
+}
+
 // Library is one person's library through a driver. Every call is made as that
 // person: a driver never shows them what isn't theirs or shared with them.
 type Library interface {

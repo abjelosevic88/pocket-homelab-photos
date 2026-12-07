@@ -8,6 +8,10 @@ Pocket Photos takes photos from phones through a **WebDAV inbox** at `BASE_URL/d
 2. In PhotoSync: Settings → Configure → WebDAV → add a server. Server = the address (HTTPS, port 443), path `/dav/`, login = your email (or username) and the app password. Choose it as the target of auto-transfer, "Originals" and, for Live Photos, "Photo + video".
 3. FolderSync, Nextcloud-style uploaders or `curl -T file https://…/dav/` work the same way.
 
+## The Pocket Photos iPhone app
+
+The app (Forgejo `Homelab/homelab-photos-app`) signs in through `/app-signin` in the system sign-in sheet (Pocket Core single sign-on or a password), with PKCE: the page's Allow button sends a one-time code to `pocketphotos://signed-in`, which the app trades at `POST /api/v1/auth/app/exchange {code, verifier}` for its own API token ("Pocket Photos app · <device>", under Account → API tokens). It asks `POST /api/v1/photos/assets/check` which photos are there already, then sends the rest to the inbox with a background upload (`PUT /dav/…`, `Authorization: Bearer`, `X-OC-Mtime`).
+
 ## What the inbox does
 
 - `PUT` adds the file through the driver's upload. The same file again (per person) is answered with success and not added twice; an upload cut off half-way adds nothing.

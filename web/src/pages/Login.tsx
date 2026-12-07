@@ -13,7 +13,11 @@ export default function Login({ mode }: { mode: 'login' | 'setup' }) {
   const [err, setErr] = useState(() => new URLSearchParams(window.location.search).get('error') || '')
   const [busy, setBusy] = useState(false)
 
-  const from = (loc.state as { from?: string } | null)?.from || '/'
+  // ?next=/app-signin… comes from the iPhone app's sign-in: a server page, so a full load
+  const next = new URLSearchParams(window.location.search).get('next') || ''
+  const serverNext = next.startsWith('/app-signin?') ? next : ''
+  const from = serverNext || (loc.state as { from?: string } | null)?.from || '/'
+  if (status && user && serverNext) { window.location.replace(serverNext); return null }
   if (status && user) return <Navigate to={from} replace />
   if (status && mode === 'setup' && !status.needs_setup) return <Navigate to="/login" replace />
   if (status && mode === 'login' && status.needs_setup) return <Navigate to="/setup" replace />
@@ -23,6 +27,7 @@ export default function Login({ mode }: { mode: 'login' | 'setup' }) {
     setBusy(true); setErr('')
     try {
       await api.post(`${V1}/auth/${mode}`, form)
+      if (serverNext) { window.location.assign(serverNext); return }
       await refresh()
       navigate(from, { replace: true })
     } catch (e) { setErr((e as Error).message) } finally { setBusy(false) }

@@ -3,6 +3,8 @@ package server
 import (
 	"bytes"
 	"context"
+	"crypto/sha1"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"image"
@@ -284,5 +286,42 @@ func TestWatchedFolder(t *testing.T) {
 	}
 	if _, err := os.Stat(p); !errors.Is(err, os.ErrNotExist) {
 		t.Fatal("the duplicate wasn't moved away")
+	}
+}
+
+// The phone app asks which files are there before it sends them.
+func TestCheckBeforeUpload(t *testing.T) {
+	s := nativeServer(t)
+	_, tok := phone(t, s, "a@example.com")
+	_, tokB := phone(t, s, "b@example.com")
+	pic := jpegOf(t, 5)
+	sum := fmt.Sprintf("%x", sha1.Sum(pic))
+	other := fmt.Sprintf("%x", sha1.Sum([]byte("not sent")))
+	w := dav(s, "PUT", "/dav/iphone/IMG_0001.JPG", "", "", bytes.NewReader(pic), map[string]string{"Authorization": "Bearer " + tok})
+	if w.Code != 201 {
+		t.Fatalf("put %d %s", w.Code, w.Body)
+	}
+	id := strings.Trim(w.Header().Get("ETag"), `"`)
+	check := func(tok string, sums ...string) (int, map[string]string) {
+		b, _ := json.Marshal(map[string]any{"checksums": sums})
+		r := httptest.NewRequest("POST", "/api/v1/photos/assets/check", bytes.NewReader(b))
+		r.Header.Set("Authorization", "Bearer "+tok)
+		r.Header.Set("Content-Type", "application/json")
+		rw := httptest.NewRecorder()
+		s.Router().ServeHTTP(rw, r)
+		var v struct {
+			Have map[string]string `json:"have"`
+		}
+		_ = json.Unmarshal(rw.Body.Bytes(), &v)
+		return rw.Code, v.Have
+	}
+	if code, have := check(tok, strings.ToUpper(sum), other); code != 200 || len(have) != 1 || have[sum] != id {
+		t.Fatalf("check → %d %v (want %s)", code, have, id)
+	}
+	if _, have := check(tokB, sum); len(have) != 0 {
+		t.Fatalf("someone else's photo shows: %v", have)
+	}
+	if code, _ := check(tok, "nope"); code != 400 {
+		t.Fatalf("a bad checksum got %d", code)
 	}
 }

@@ -34,6 +34,7 @@ func (s *Server) photosRoutes(r chi.Router) {
 	r.Patch("/photos/assets", s.handleLibPatchMany)
 	r.Post("/photos/assets/trash", s.handleLibTrash)
 	r.Post("/photos/assets/restore", s.handleLibRestore)
+	r.Post("/photos/assets/check", s.handleLibCheck)
 	r.Get("/photos/assets/{id}", s.handleLibAsset)
 	r.Patch("/photos/assets/{id}", s.handleLibPatch)
 	r.Get("/photos/assets/{id}/thumbnail", s.handleLibMedia)
@@ -377,6 +378,46 @@ func (s *Server) handleLibRestore(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	w.WriteHeader(204)
+}
+
+// POST /api/v1/photos/assets/check {checksums: [sha1 hex]} → {have: {sha1: id}}:
+// which files the library already has, so the phone app sends only new ones.
+func (s *Server) handleLibCheck(w http.ResponseWriter, r *http.Request) {
+	var in struct {
+		Checksums []string `json:"checksums"`
+	}
+	if err := decode(r, &in); err != nil {
+		writeErr(w, 400, "invalid json")
+		return
+	}
+	if len(in.Checksums) > 5000 {
+		writeErr(w, 400, "at most 5000 checksums at a time")
+		return
+	}
+	sums := make([]string, 0, len(in.Checksums))
+	for _, c := range in.Checksums {
+		c = strings.ToLower(strings.TrimSpace(c))
+		if len(c) != 40 || strings.Trim(c, "0123456789abcdef") != "" {
+			writeErr(w, 400, "a checksum is 40 hex digits (SHA-1)")
+			return
+		}
+		sums = append(sums, c)
+	}
+	l := s.lib(w, r)
+	if l == nil {
+		return
+	}
+	ck, ok := l.(library.Checker)
+	if !ok {
+		writeErr(w, 501, "this library can't check before an upload")
+		return
+	}
+	have, err := ck.Have(r.Context(), sums)
+	if err != nil {
+		s.libFail(w, r, err)
+		return
+	}
+	writeJSON(w, 200, map[string]any{"have": have})
 }
 
 func (s *Server) handleLibAsset(w http.ResponseWriter, r *http.Request) {

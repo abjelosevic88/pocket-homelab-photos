@@ -838,3 +838,34 @@ func (l *Lib) CreateSharedLink(ctx context.Context, in library.SharedLinkInput) 
 func (l *Lib) DeleteSharedLink(ctx context.Context, id string) error {
 	return library.Errorf(library.ErrNotSupported, "The Pocket library has no shared links yet")
 }
+
+// Have says which of these SHA-1 checksums this person's library holds.
+func (l *Lib) Have(ctx context.Context, sums []string) (map[string]string, error) {
+	out := map[string]string{}
+	for len(sums) > 0 {
+		n := min(len(sums), 500)
+		chunk := sums[:n]
+		sums = sums[n:]
+		args := []any{l.u.ID}
+		for _, c := range chunk {
+			args = append(args, strings.ToLower(c))
+		}
+		rows, err := l.s.r.QueryContext(ctx, `SELECT checksum, id FROM native_assets WHERE owner_id=? AND checksum IN (?`+strings.Repeat(",?", n-1)+`)`, args...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			var c, id string
+			if err := rows.Scan(&c, &id); err != nil {
+				rows.Close()
+				return nil, err
+			}
+			out[c] = id
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	return out, nil
+}

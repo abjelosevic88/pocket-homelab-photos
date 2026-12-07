@@ -387,6 +387,43 @@ func (l *Lib) Upload(ctx context.Context, u library.Upload) (*library.Uploaded, 
 	return &library.Uploaded{ID: l.pub(library.KindAsset, v.ID), Duplicate: v.Status == "duplicate"}, nil
 }
 
+// Have asks Immich which of these SHA-1 checksums the person already has
+// (bulk-upload-check: "reject" with reason "duplicate" = there).
+func (l *Lib) Have(ctx context.Context, sums []string) (map[string]string, error) {
+	out := map[string]string{}
+	for len(sums) > 0 {
+		n := min(len(sums), 1000)
+		chunk := sums[:n]
+		sums = sums[n:]
+		type item struct {
+			ID       string `json:"id"`
+			Checksum string `json:"checksum"`
+		}
+		in := make([]item, 0, n)
+		for _, c := range chunk {
+			c = strings.ToLower(c)
+			in = append(in, item{ID: c, Checksum: c})
+		}
+		var v struct {
+			Results []struct {
+				ID      string `json:"id"`
+				Action  string `json:"action"`
+				Reason  string `json:"reason"`
+				AssetID string `json:"assetId"`
+			} `json:"results"`
+		}
+		if err := l.call(ctx, http.MethodPost, "/assets/bulk-upload-check", map[string]any{"assets": in}, &v, "check which photos are there", false); err != nil {
+			return nil, err
+		}
+		for _, r := range v.Results {
+			if r.Action == "reject" && r.AssetID != "" {
+				out[r.ID] = l.pub(library.KindAsset, r.AssetID)
+			}
+		}
+	}
+	return out, nil
+}
+
 func (l *Lib) Stack(ctx context.Context, ids []string) (*library.Stack, error) {
 	if len(ids) < 2 {
 		return nil, library.Errorf(library.ErrInvalid, "a stack needs at least two photos")
