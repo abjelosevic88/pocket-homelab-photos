@@ -2,6 +2,7 @@ package immich
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"io"
 	"mime/multipart"
@@ -111,6 +112,9 @@ func (l *Lib) Search(ctx context.Context, q library.Query) (*library.Page, error
 		match = "smart"
 	}
 	q.Match = match
+	if q.Order == "random" {
+		return l.random(ctx, q, limit)
+	}
 	body := map[string]any{"filter": l.filter(q), "withExif": true}
 	if q.Details {
 		body["withPeople"] = true
@@ -127,9 +131,10 @@ func (l *Lib) Search(ctx context.Context, q library.Query) (*library.Page, error
 		body["query"], body["size"] = text, size
 		var v searchAnswer
 		if err := l.call(ctx, http.MethodPost, "/search/smart", body, &v, "search your photos", false); err != nil {
-			if l.smartOff(ctx) {
-				// smart search is switched off in Immich: the words are looked for in file names
-				q.Match = "filename"
+			if l.smartOff(ctx) || errors.Is(err, library.ErrUnavailable) {
+				// smart search is switched off in Immich, or its ML doesn't answer:
+				// the words are looked for in the metadata instead
+				q.Match, q.Cursor = "metadata", ""
 				return l.Search(ctx, q)
 			}
 			return nil, err
@@ -166,6 +171,31 @@ func (l *Lib) Search(ctx context.Context, q library.Query) (*library.Page, error
 		page.Next = "m" + v.Assets.NextCursor
 	}
 	return page, nil
+}
+
+// random is a pick of photos at random (Immich's random search: the library, not archived or deleted).
+func (l *Lib) random(ctx context.Context, q library.Query, limit int) (*library.Page, error) {
+	body := map[string]any{"size": limit, "withExif": true}
+	switch strings.ToLower(q.Kind) {
+	case "image", "photo":
+		body["type"] = "IMAGE"
+	case "video":
+		body["type"] = "VIDEO"
+	}
+	if q.Favorite != nil {
+		body["isFavorite"] = *q.Favorite
+	}
+	if q.AlbumID != "" {
+		body["albumIds"] = []string{l.src(library.KindAlbum, q.AlbumID)}
+	}
+	if q.PersonID != "" {
+		body["personIds"] = []string{l.src(library.KindPerson, q.PersonID)}
+	}
+	var in []iAsset
+	if err := l.call(ctx, http.MethodPost, "/search/random", body, &in, "pick photos at random", false); err != nil {
+		return nil, err
+	}
+	return &library.Page{Items: l.assets(in)}, nil
 }
 
 func (l *Lib) Timeline(ctx context.Context, q library.Query) ([]library.Bucket, error) {
@@ -449,6 +479,33 @@ func (l *Lib) Stack(ctx context.Context, ids []string) (*library.Stack, error) {
 	return out, nil
 }
 
+type iStack struct {
+	ID             string   `json:"id"`
+	PrimaryAssetID string   `json:"primaryAssetId"`
+	Assets         []iAsset `json:"assets"`
+}
+
+func (l *Lib) GetStack(ctx context.Context, id string) (*library.Stack, error) {
+	var v iStack
+	if err := l.call(ctx, http.MethodGet, "/stacks/"+url.PathEscape(l.src(library.KindStack, id)), nil, &v, "open the stack", true); err != nil {
+		return nil, err
+	}
+	out := &library.Stack{ID: l.pub(library.KindStack, v.ID), PrimaryID: l.pub(library.KindAsset, v.PrimaryAssetID)}
+	if out.PrimaryID != "" {
+		out.IDs = append(out.IDs, out.PrimaryID)
+	}
+	for _, a := range v.Assets {
+		if id := l.pub(library.KindAsset, a.ID); id != out.PrimaryID {
+			out.IDs = append(out.IDs, id)
+		}
+	}
+	return out, nil
+}
+
+func (l *Lib) Unstack(ctx context.Context, id string) error {
+	return l.call(ctx, http.MethodDelete, "/stacks/"+url.PathEscape(l.src(library.KindStack, id)), nil, nil, "take the stack apart", true)
+}
+
 // ---- viewer edits: Pocket's own steps, Immich's edits API underneath ----
 
 type iEdit struct {
@@ -593,6 +650,70 @@ func (l *Lib) RemoveFromAlbum(ctx context.Context, id string, ids []string) (*li
 	return l.albumAssets(ctx, http.MethodDelete, id, ids, false)
 }
 
+// ---- sharing an album with people on the same Immich ----
+
+// userByEmail is the Immich account of a person of this install (by email).
+func (l *Lib) userByEmail(ctx context.Context, email string) (string, error) {
+	var users []struct {
+		ID    string `json:"id"`
+		Email string `json:"email"`
+	}
+	if err := l.call(ctx, http.MethodGet, "/users", nil, &users, "find the person on Immich", false); err != nil {
+		return "", err
+	}
+	for _, u := range users {
+		if strings.EqualFold(strings.TrimSpace(u.Email), strings.TrimSpace(email)) {
+			return u.ID, nil
+		}
+	}
+	return "", library.Errorf(library.ErrInvalid, "nobody with that email has a library on this Immich")
+}
+
+func (l *Lib) ShareAlbum(ctx context.Context, id string, m library.MemberInput) (*library.Album, error) {
+	if m.Role != "editor" && m.Role != "viewer" {
+		return nil, library.Errorf(library.ErrInvalid, "the role is editor or viewer")
+	}
+	al, err := l.Album(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	uid, err := l.userByEmail(ctx, m.Email)
+	if err != nil {
+		return nil, err
+	}
+	aid := url.PathEscape(l.src(library.KindAlbum, id))
+	member := false
+	for _, x := range al.Members {
+		if strings.EqualFold(x.Email, m.Email) {
+			if x.Role == "owner" {
+				return nil, library.Errorf(library.ErrInvalid, "it is the album owner's own album")
+			}
+			member = true
+		}
+	}
+	if member {
+		err = l.call(ctx, http.MethodPut, "/albums/"+aid+"/user/"+url.PathEscape(uid), map[string]any{"role": m.Role}, nil, "change their role", true)
+	} else {
+		err = l.call(ctx, http.MethodPut, "/albums/"+aid+"/users", map[string]any{"albumUsers": []map[string]string{{"userId": uid, "role": m.Role}}}, nil, "share the album", true)
+	}
+	if err != nil {
+		return nil, err
+	}
+	return l.Album(ctx, id)
+}
+
+func (l *Lib) UnshareAlbum(ctx context.Context, id, email string) error {
+	uid := "me"
+	if me, err := l.Me(ctx); err != nil {
+		return err
+	} else if !strings.EqualFold(me.Email, strings.TrimSpace(email)) {
+		if uid, err = l.userByEmail(ctx, email); err != nil {
+			return library.ErrNotFound
+		}
+	}
+	return l.call(ctx, http.MethodDelete, "/albums/"+url.PathEscape(l.src(library.KindAlbum, id))+"/user/"+url.PathEscape(uid), nil, nil, "take them off the album", true)
+}
+
 // ---- people ----
 
 func (l *Lib) People(ctx context.Context, q library.PeopleQuery) (*library.People, error) {
@@ -651,6 +772,10 @@ func (l *Lib) SharedLinks(ctx context.Context) ([]library.SharedLink, error) {
 }
 
 func (l *Lib) CreateSharedLink(ctx context.Context, in library.SharedLinkInput) (*library.SharedLink, error) {
+	if l.c.Public == "" {
+		// a link nobody outside could open: the feature says what to set up first
+		return nil, library.Errorf(library.ErrNotSupported, "Shared links need Immich's public address (IMMICH_PUBLIC_URL on the server)")
+	}
 	body := map[string]any{"description": in.Label, "allowDownload": in.AllowDownload, "allowUpload": false, "showMetadata": in.ShowMetadata, "password": nil, "expiresAt": nil}
 	if in.Password != "" {
 		body["password"] = in.Password

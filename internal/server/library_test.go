@@ -543,6 +543,11 @@ func TestLinkScopesOnTheContract(t *testing.T) {
 		{"PATCH", "/api/v1/photos/assets/" + id, []string{"photos:read", "photos:write"}, false},
 		{"DELETE", "/api/v1/photos/albums/" + id, []string{"photos:read", "photos:write"}, false},
 		{"GET", "/api/v1/photos/shared-links", []string{"photos:read"}, false},
+		{"PUT", "/api/v1/photos/albums/" + id + "/members", []string{"photos:read", "photos:write"}, false},
+		{"DELETE", "/api/v1/photos/albums/" + id + "/members", []string{"photos:read", "photos:write"}, false},
+		{"GET", "/api/v1/photos/share-people", []string{"photos:read", "photos:write"}, false},
+		{"GET", "/api/v1/photos/stacks/" + id, []string{"photos:read", "photos:write"}, false},
+		{"DELETE", "/api/v1/photos/stacks/" + id, []string{"photos:read", "photos:write"}, false},
 	}
 	for _, c := range cases {
 		r := httptest.NewRequest(c.method, c.path, nil)

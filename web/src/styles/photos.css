@@ -450,3 +450,8 @@ body.viewer-open pocket-ask-launcher:not([open]) { display: none; }
 /* Keep a useful placeholder under loading or unavailable cloud previews. */
 .cloud-thumbnail { position: relative; opacity: 0; }
 .cloud-thumbnail.loaded { opacity: 1; }
+
+/* People an album is shared with */
+.member-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
+.member-row { display: flex; align-items: center; gap: 10px; min-height: 36px; }
+.member-row .grow { min-width: 0; }

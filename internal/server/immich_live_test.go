@@ -1,11 +1,12 @@
 package server
 
 import (
-	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
-	"errors"
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
+	"fmt"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -19,6 +20,8 @@ import (
 
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/config"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/immichcontract"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library/librarytest"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/mover"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/store"
 )
 
@@ -70,7 +73,7 @@ func TestLiveImmich(t *testing.T) {
 		t.Fatal(err)
 	}
 	defer db.Close()
-	cfg := &config.Config{DataDir: dir, ImmichURL: base, ImmichBundled: "true", AuthMode: "local", SessionTTL: time.Hour, BaseURL: "https://photos.example"}
+	cfg := &config.Config{DataDir: dir, ImmichURL: base, ImmichPublicURL: base, ImmichBundled: "true", AuthMode: "local", SessionTTL: time.Hour, BaseURL: "https://photos.example"}
 	s := New(cfg, db, log, nil)
 	if err := s.Bootstrap(ctx); err != nil {
 		t.Fatal(err)
@@ -243,6 +246,92 @@ func TestLiveImmich(t *testing.T) {
 	if err != nil || v.String() == "" {
 		t.Fatalf("Immich version: %v %v", v, err)
 	}
+
+	// ---- the suite every driver passes (internal/library/librarytest), as these two people ----
+	settle := func(t *testing.T, p librarytest.Person, ids ...string) {
+		t.Helper()
+		for _, aid := range ids {
+			for deadline := time.Now().Add(3 * time.Minute); ; time.Sleep(2 * time.Second) {
+				a, err := p.Lib.Asset(ctx, aid)
+				done := err == nil && a.Width > 0 && (a.Place == nil || a.Place.Lat == nil || a.Place.City != "")
+				if done {
+					if m, err := p.Lib.Media(ctx, aid, library.MediaThumbnail, library.MediaOptions{}); err == nil {
+						m.Body.Close()
+						break
+					}
+				}
+				if time.Now().After(deadline) {
+					t.Fatalf("Immich didn't finish %s in 3 minutes: %+v %v", aid, a, err)
+				}
+			}
+		}
+	}
+	if os.Getenv("IMMICH_LIVE_SUITE") != "0" {
+		t.Run("suite", func(t *testing.T) {
+			librarytest.Run(t, librarytest.Env{
+				A:        librarytest.Person{Lib: lib1, Email: u1.Email},
+				B:        librarytest.Person{Lib: lib2, Email: u2.Email},
+				Settle:   settle,
+				Pictures: true,
+			})
+		})
+	}
+
+	// ---- a dry-run move of the first person's Immich library into a Pocket library ----
+	t.Run("dry-run move", func(t *testing.T) {
+		shot := func(n int) []byte {
+			return librarytest.Photo(librarytest.Shot{Taken: time.Date(2022, 5, n, 10, 0, 0, 0, time.UTC), Lat: 43.3438, Lon: 17.8078, Make: "Move"})
+		}
+		var ids []string
+		for n := 1; n <= 4; n++ {
+			up, err := lib1.Upload(ctx, library.Upload{Name: fmt.Sprintf("MOVE_%d.JPG", n), Body: bytes.NewReader(shot(n))})
+			if err != nil {
+				t.Fatal(err)
+			}
+			ids = append(ids, up.ID)
+		}
+		settle(t, librarytest.Person{Lib: lib1}, ids...)
+		yes := true
+		if err := lib1.UpdateAssets(ctx, ids[:1], library.Patch{Favorite: &yes}); err != nil {
+			t.Fatal(err)
+		}
+		if err := lib1.UpdateAssets(ctx, ids[1:2], library.Patch{Archived: &yes}); err != nil {
+			t.Fatal(err)
+		}
+		if err := lib1.Trash(ctx, ids[3:4], false); err != nil {
+			t.Fatal(err)
+		}
+		al, err := lib1.CreateAlbum(ctx, "Moving day", ids[:3])
+		if err != nil {
+			t.Fatal(err)
+		}
+		if _, err := lib1.ShareAlbum(ctx, al.ID, library.MemberInput{Email: u2.Email, Role: "editor"}); err != nil {
+			t.Fatal(err)
+		}
+		if _, err := lib1.Stack(ctx, []string{ids[2], ids[0]}); err != nil {
+			t.Fatal(err)
+		}
+		target := t.TempDir()
+		reports, err := s.DryRunMove(ctx, DryRunOptions{TargetDir: target, Users: []string{u1.Email}, Options: mover.Options{Verify: true}})
+		if err != nil || len(reports) != 1 {
+			t.Fatalf("dry run: %v %v", reports, err)
+		}
+		r := reports[0]
+		js, _ := json.MarshalIndent(r, "", "  ")
+		t.Logf("report:\n%s", js)
+		if !r.Matches || r.Verified != r.Source.Assets || r.Source.Albums < 1 || r.Source.AlbumMembers < 1 || r.Source.Stacks < 1 ||
+			r.Source.Trashed < 1 || r.Source.Archived < 1 || r.Source.Favorites < 1 {
+			t.Fatalf("the move doesn't match: %s", js)
+		}
+		for _, e := range r.Exceptions {
+			t.Errorf("exception: %+v", e)
+		}
+		// the same run again brings nothing new
+		again, err := s.DryRunMove(ctx, DryRunOptions{TargetDir: target, Users: []string{u1.Email}})
+		if err != nil || len(again) != 1 || !again[0].Matches || again[0].Skipped != r.Source.Assets || again[0].Copied != 0 {
+			t.Fatalf("a second run: %+v %v", again, err)
+		}
+	})
 
 	time.Sleep(500 * time.Millisecond)
 	warn.mu.Lock()

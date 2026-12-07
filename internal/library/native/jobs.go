@@ -17,6 +17,7 @@ import (
 	"time"
 
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/cloud"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/geonames"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
 )
 
@@ -374,11 +375,21 @@ func (s *Service) doMetadata(ctx context.Context, a *row) error {
 		desc = desc[:2000]
 	}
 
+	// the place's name, offline (GeoNames); a name the photo already has (moved in with it) stays
+	var city, state, country string
+	if lat.Valid {
+		if p, ok := geonames.Lookup(lat.Float64, lon.Float64); ok {
+			city, state, country = p.City, p.State, p.Country
+		}
+	}
+
 	_, err = s.w.ExecContext(ctx, `UPDATE native_assets SET taken_local=?, taken=?, sort_at=?, width=?, height=?, orientation=?, duration_ms=?,
+		city=CASE WHEN city='' AND country='' THEN ? ELSE city END, state=CASE WHEN city='' AND country='' THEN ? ELSE state END,
+		country=CASE WHEN city='' AND country='' THEN ? ELSE country END,
 		lat=?, lon=?, make=?, model=?, lens=?, f_number=?, exposure=?, iso=?, focal_length=?, content_id=?,
 		description=CASE WHEN description='' THEN ? ELSE description END, rating=CASE WHEN rating=0 THEN ? ELSE rating END,
 		video_codec=?, status='ready', error='', meta_at=? WHERE id=?`,
-		takenLocal, taken, sortAt, width, height, orient, dur, lat, lon, mk, model, lens, fnum, exposure, iso, focal, contentID,
+		takenLocal, taken, sortAt, width, height, orient, dur, city, state, country, lat, lon, mk, model, lens, fnum, exposure, iso, focal, contentID,
 		desc, rating, codec, s.stamp(), a.ID)
 	if err != nil {
 		return err

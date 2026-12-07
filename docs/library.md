@@ -17,7 +17,7 @@ The types and paths are in Pocket Core's SDK, `sdk/photos.go` (copied into `thir
 | Route | Purpose |
 | --- | --- |
 | `GET /api/v1/photos/features` | `{contract, driver, features}`: for each feature (`smart_search`, `faces`, `ocr`, `memories`, `map`, `shared_links`, `viewer_edits`, `stacks`, `phone_backup`, `trash`), `ok`, `needs_addon`, `unavailable` or `unsupported`, with a reason. It is checked live: Immich's own feature list is read at most once a minute. The UI hides and greys out what isn't `ok`. |
-| `POST /api/v1/photos/search` | A `PhotoQuery` (`text`, `match` smart\|metadata\|filename\|ocr, `kind`, `favorite`, `archived`, `trashed`, `album_id`, `person_id`, `city`, `from`, `until`, `before`, `sort`, `order`, `cursor`, `limit`, `details`) → `{items, next}`. When the library has no smart search, a smart search becomes a filename search. |
+| `POST /api/v1/photos/search` | A `PhotoQuery` (`text`, `match` smart\|metadata\|filename\|ocr, `kind`, `favorite`, `archived`, `trashed`, `album_id`, `person_id`, `city`, `from`, `until`, `before`, `sort`, `order` desc\|asc\|random, `cursor`, `limit`, `details`) → `{items, next}`. `order: "random"` is a pick of `limit` photos at random (no `next`; Immich: `search/random`). Without smart search a smart search is a metadata search: in the Pocket library its SQLite FTS5 index (file name, place, camera, description, album names, people's names, every word as a prefix); on Immich, file names (when Immich's ML is switched off or doesn't answer). Search, Day, Attach and Photo Lab ask for `smart`, so they keep working without ML. |
 | `GET /api/v1/photos/timeline` | `[{date, count}]` month by month (the same filters as query parameters) |
 | `GET /api/v1/photos/stats`, `/map`, `/memories` | Counts, map markers, memories (`?on=YYYY-MM-DD`) |
 | `GET/PATCH /api/v1/photos/assets/{id}` | One photo or video; change favourite, archived, rating, description, date |
@@ -29,8 +29,11 @@ The types and paths are in Pocket Core's SDK, `sdk/photos.go` (copied into `thir
 | `POST /api/v1/photos/assets/check` | `{checksums: [SHA-1 hex]}` (up to 5000) → `{have: {sha1: id}}`: what the library already has (the trash too), so the phone app sends only new files. Immich: `bulk-upload-check`. |
 | `POST /api/v1/photos/uploads`, `PUT …/uploads/{id}/{n}`, `GET …/uploads/{id}` | Resumable uploads for big files: announce `{name, size, sha1, taken, path}` → `{id, chunk_size, chunks, received}` (asking again gives the pieces already there, or `{done}` when the library has it); send pieces of `chunk_size` (32 MB); the piece that completes the file has the server check the SHA-1 and add it once (`201`, `X-Photo-ID`). Pieces wait in `DATA_DIR/inbox-spool/chunked/`; unfinished uploads go after a week. |
 | `POST /api/v1/photos/stacks` | `{ids, primary_id?}`: stack edited copies on the photo they came from |
+| `GET/DELETE /api/v1/photos/stacks/{id}` | A stack `{id, primary_id, ids}`; take it apart (the photos stay) |
 | `POST /api/v1/photos/download` | `{ids}` → a zip |
 | `/api/v1/photos/albums…` | List, read, create, rename, delete; `POST/DELETE …/{id}/assets {ids}` → `{done, failed}` |
+| `PUT /api/v1/photos/albums/{id}/members`, `DELETE …/members?email=` | Share an album with another person of this Pocket Photos `{email, role: editor\|viewer}` (or change their role), take them off; a member can leave on their own. Editors add and remove photos, viewers look. The photos stay their owner's: they don't appear in the member's own library. Immich: `albums/{id}/users`, matched by email. |
+| `GET /api/v1/photos/share-people` | The other people of this Pocket Photos (email, name) an album can be shared with |
 | `/api/v1/photos/people…` | People (`?hidden=&page=`), one person, rename, their face picture |
 | `/api/v1/photos/shared-links…` | Shared links, with the public URL already filled in |
 
@@ -42,6 +45,16 @@ Linked apps reach these with a Core link token:
 - `photos:write`: upload and stacks.
 
 Nothing else is open to them (trash, edits, sharing, albums changes stay with the person).
+
+## One test suite for every driver
+
+`internal/library/librarytest` is a single suite both drivers pass, as two people of one install, through the `Library` interface only:
+
+- **Never skipped** (whatever a driver says it lacks): upload (once per person, duplicates, B's library is B's own), ownership (B can't open, read, change, trash or download A's photos), originals (exact bytes, byte ranges) and restore (trash and back, deleted for good).
+- **Browsing**: timeline months and paging, asset detail (date as on the clock, camera, GPS, place name, size), favourites, archive, descriptions, an album shared between the two (viewer can't add, editor can, taken off and leaving), stacks (Photo Lab's edit on its original, read, taken apart), the ZIP of originals, statistics, map markers, on this day, random (filters kept), search (file names, place, dates, kinds; the metadata text search and the smart → metadata fallback where the driver has them).
+- **Optional features** follow `features`: shared links and viewer edits are made and removed where `ok`, and must answer `not_supported`/`unavailable` where not.
+
+It runs on every `go test` for the Pocket library (`make test-native` with libvips, exiftool and ffmpeg), and against a live pinned Immich in `TestLiveImmich` (`scripts/immich-live/run.sh contract`, nightly and before any Immich update).
 
 ## Stable IDs
 

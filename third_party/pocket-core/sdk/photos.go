@@ -33,7 +33,20 @@ const (
 	PhotosStatsPath    = "/api/v1/photos/stats"    // GET → PhotoStats
 	PhotosLinksPath    = "/api/v1/photos/shared-links"
 	PhotosDownloadPath = "/api/v1/photos/download" // POST {"ids"} → a ZIP
+	// PhotosSharePeoplePath lists the people of this Pocket Photos an album can
+	// be shared with (GET → []PhotoMember, role empty).
+	PhotosSharePeoplePath = "/api/v1/photos/share-people"
 )
+
+// PhotoAlbumMembersPath is who an album is shared with: PUT PhotoMemberInput
+// adds a person or changes their role (→ PhotoAlbum); DELETE ?email= takes
+// them off (the owner, or the person leaving it themselves).
+func PhotoAlbumMembersPath(albumID string) string {
+	return PhotosAlbumsPath + "/" + url.PathEscape(albumID) + "/members"
+}
+
+// PhotoStackPath is one stack: GET → PhotoStack; DELETE takes it apart (the photos stay).
+func PhotoStackPath(id string) string { return PhotosStacksPath + "/" + url.PathEscape(id) }
 
 // The sizes of a photo's picture (PhotoThumbnailPath ?size=).
 const (
@@ -136,7 +149,7 @@ type PhotoQuery struct {
 	Until    string `json:"until,omitempty"`  // taken at or before, RFC 3339
 	Before   string `json:"before,omitempty"` // taken before, RFC 3339 (a timeline jump)
 	Sort     string `json:"sort,omitempty"`   // "taken" (default) or "added"
-	Order    string `json:"order,omitempty"`  // "desc" (default) or "asc"
+	Order    string `json:"order,omitempty"`  // "desc" (default), "asc" or "random" (Limit photos picked at random, no cursor)
 	Cursor   string `json:"cursor,omitempty"` // PhotoPage.Next of the page before
 	Limit    int    `json:"limit,omitempty"`  // 1–1000, default 100
 	// Details asks for place, camera and people on every item (slower).
@@ -203,6 +216,13 @@ type PhotoMember struct {
 	Email string `json:"email,omitempty"`
 	Name  string `json:"name,omitempty"`
 	Role  string `json:"role"` // "owner", "editor" or "viewer"
+}
+
+// PhotoMemberInput shares an album with a person of this Pocket Photos (by
+// email) as "editor" (adds and removes photos) or "viewer".
+type PhotoMemberInput struct {
+	Email string `json:"email"`
+	Role  string `json:"role"`
 }
 
 // PhotoAlbumChange is what adding photos to (or taking them out of) an album did.

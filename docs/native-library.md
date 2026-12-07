@@ -7,15 +7,19 @@
 | | |
 | --- | --- |
 | Storage | `LIBRARY_DIR/originals/<user>/YYYY/MM/<name>`, the file exactly as it came (never re-encoded). Thumbnails, previews and encoded videos in `LIBRARY_DIR/derived/`; they can always be made again. |
-| Catalog | Tables `native_assets`, `native_albums`, `native_album_members`, `native_album_assets`, `native_stacks`, `native_people`, `native_faces`, `native_edits`, `native_jobs` (migration 0004), plus the ID map `library_ids`. One writer connection and a read-only pool of four. |
+| Catalog | Tables `native_assets`, `native_search` (FTS5, migration 0005), `native_albums`, `native_album_members`, `native_album_assets`, `native_stacks`, `native_people`, `native_faces`, `native_edits`, `native_jobs` (migration 0004), plus the ID map `library_ids`. One writer connection and a read-only pool of four. |
 | Uploads | Written to a temporary file while its SHA-1 is worked out, flushed to disk, then placed and recorded in one transaction. A cut-off upload leaves nothing. The same file twice (per person) is one photo: the second upload answers `duplicate` with the first one's ID. An upload that carries a published Pocket ID keeps it (an alias). |
 | Jobs | Metadata (exiftool), thumbnails (libvips: 250 px WebP, 1440 px JPEG preview, full size on demand), video (ffprobe; ffmpeg to H.264 720p when a browser can't play it). Each job is retried up to five times with a pause; jobs left running by a restart start again; every hour a catch-up remakes anything missing. Workers are sized from the memory limit. |
 | Formats | JPEG, PNG, GIF, WebP, HEIC/HEIF, AVIF, JPEG XL, TIFF, RAW (DNG, CR2/CR3, NEF, ARW, PEF, ORF, RW2, RAF, SRW, NRW: the embedded JPEG, or LibRaw when it is too small), MOV/MP4/M4V/3GP/AVI/MKV/WebM. |
 | Live Photos | Paired by Apple's ContentIdentifier, else by the same name, a video of at most 6 s and taken within 3 s. The video is hidden behind the photo. |
 | Motion photos | Google/Samsung (`MVIMG_`, `MicroVideoOffset`, a trailing MP4 in a JPEG, an `mpvd` box in a HEIC): the clip is cut out into `derived/` and paired like a Live Photo. |
 | Trash | Photos stay in the trash `TRASH_DAYS` days; emptying it removes the files. |
+| Place names | Offline: the nearest town of at least 1,000 people within 60 km (a big town counts as a few km nearer than a village), its region and country, from GeoNames `cities1000` embedded in the app (`internal/geonames`, ~2.5 MB, rebuilt with `scripts/geonames-build.py`). Nothing is sent anywhere. A place name that came with a moved photo is kept. |
+| Search | Metadata search over an SQLite FTS5 index (migration 0005, kept current by triggers): file name, place, camera, description, the albums a photo is in and the names of the people on it. Every word must match, each as the start of a word, accents ignored ("zurich" finds Zürich). A smart search without the ML add-on is this search. `order: random` picks at random. |
+| Sharing | An album is shared with other people of the install as editor or viewer (`native_album_members`); members see its photos and originals, the photos stay their owner's. |
+| Moving in | `pocket-photos move -to native -dry-run` copies an Immich library into a Pocket library of its own and checks it: see [moving.md](moving.md). |
 
-Features (`/api/v1/photos/features`): stacks, memories, map, trash and phone backup are `ok`; smart search, faces and text in photos (OCR) `needs_addon`; shared links and reversible viewer edits are `unsupported` for now (Photo Lab's edits work).
+Features (`/api/v1/photos/features`): stacks, memories, map, trash and phone backup are `ok`; smart search, faces and text in photos (OCR) `needs_addon`; shared links and reversible viewer edits are `unsupported` for now (Photo Lab's edits work): the UI hides the Share-link buttons and the viewer's edit tools, and the API answers `501 not_supported`.
 
 Settings → Pocket library shows the counts, jobs waiting and failed, and disk use (`GET /api/v1/library/status`).
 

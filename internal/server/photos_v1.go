@@ -29,6 +29,9 @@ func (s *Server) photosRoutes(r chi.Router) {
 	r.Get("/photos/memories", s.handleLibMemories)
 	r.Post("/photos/download", s.handleLibDownload)
 	r.Post("/photos/stacks", s.handleLibStack)
+	r.Get("/photos/stacks/{id}", s.handleLibGetStack)
+	r.Delete("/photos/stacks/{id}", s.handleLibUnstack)
+	r.Get("/photos/share-people", s.handleSharePeople)
 
 	r.Post("/photos/assets", s.handleLibUpload)
 	r.Patch("/photos/assets", s.handleLibPatchMany)
@@ -54,6 +57,8 @@ func (s *Server) photosRoutes(r chi.Router) {
 	r.Delete("/photos/albums/{id}", s.handleLibDeleteAlbum)
 	r.Post("/photos/albums/{id}/assets", s.handleLibAlbumAdd)
 	r.Delete("/photos/albums/{id}/assets", s.handleLibAlbumRemove)
+	r.Put("/photos/albums/{id}/members", s.handleLibShareAlbum)
+	r.Delete("/photos/albums/{id}/members", s.handleLibUnshareAlbum)
 
 	r.Get("/photos/people", s.handleLibPeople)
 	r.Get("/photos/people/{id}", s.handleLibPerson)
@@ -172,6 +177,17 @@ func (s *Server) handleLibSearch(w http.ResponseWriter, r *http.Request) {
 	case "", "smart", "metadata", "filename", "ocr":
 	default:
 		writeErr(w, 400, "match is smart, metadata, filename or ocr")
+		return
+	}
+	switch q.Order {
+	case "", "asc", "desc":
+	case "random":
+		if q.Cursor != "" {
+			writeErr(w, 400, "a random pick has no next page")
+			return
+		}
+	default:
+		writeErr(w, 400, "order is desc, asc or random")
 		return
 	}
 	l := s.lib(w, r)
@@ -840,3 +856,97 @@ func (s *Server) handleLibDeleteLink(w http.ResponseWriter, r *http.Request) {
 }
 
 var _ = errors.New
+
+func (s *Server) handleLibGetStack(w http.ResponseWriter, r *http.Request) {
+	id := idOf(w, r)
+	if id == "" {
+		return
+	}
+	l := s.lib(w, r)
+	if l == nil {
+		return
+	}
+	v, err := l.GetStack(r.Context(), id)
+	if err != nil {
+		s.libFail(w, r, err)
+		return
+	}
+	writeJSON(w, 200, v)
+}
+
+func (s *Server) handleLibUnstack(w http.ResponseWriter, r *http.Request) {
+	id := idOf(w, r)
+	if id == "" {
+		return
+	}
+	l := s.lib(w, r)
+	if l == nil {
+		return
+	}
+	if err := l.Unstack(r.Context(), id); err != nil {
+		s.libFail(w, r, err)
+		return
+	}
+	w.WriteHeader(204)
+}
+
+// handleSharePeople lists the other people of this Pocket Photos an album can be shared with.
+func (s *Server) handleSharePeople(w http.ResponseWriter, r *http.Request) {
+	me := userFrom(r.Context())
+	users, err := s.store.ListUsers(r.Context())
+	if err != nil {
+		s.fail(w, err, "list people")
+		return
+	}
+	out := []library.Member{}
+	for _, u := range users {
+		if u.ID == me.ID || u.Email == "" {
+			continue
+		}
+		out = append(out, library.Member{Email: u.Email, Name: u.Name})
+	}
+	writeJSON(w, 200, out)
+}
+
+func (s *Server) handleLibShareAlbum(w http.ResponseWriter, r *http.Request) {
+	id := idOf(w, r)
+	if id == "" {
+		return
+	}
+	var in library.MemberInput
+	if err := decode(r, &in); err != nil || !strings.Contains(in.Email, "@") {
+		writeErr(w, 400, "say who to share it with (email) and how (role: editor or viewer)")
+		return
+	}
+	l := s.lib(w, r)
+	if l == nil {
+		return
+	}
+	v, err := l.ShareAlbum(r.Context(), id, in)
+	if err != nil {
+		s.libFail(w, r, err)
+		return
+	}
+	writeJSON(w, 200, v)
+}
+
+func (s *Server) handleLibUnshareAlbum(w http.ResponseWriter, r *http.Request) {
+	id := idOf(w, r)
+	if id == "" {
+		return
+	}
+	email := strings.TrimSpace(r.URL.Query().Get("email"))
+	if !strings.Contains(email, "@") {
+		writeErr(w, 400, "say who to take off the album (email)")
+		return
+	}
+	l := s.lib(w, r)
+	if l == nil {
+		return
+	}
+	if err := l.UnshareAlbum(r.Context(), id, email); err != nil {
+		s.libFail(w, r, err)
+		return
+	}
+	w.WriteHeader(204)
+}

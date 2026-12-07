@@ -1,5 +1,5 @@
-// Album picker and the sharing-link dialog.
-import { useState } from 'react'
+// Album picker, the people an album is shared with, and the sharing-link dialog.
+import { useEffect, useState } from 'react'
 import { photos } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { plural, thumb } from '../lib/photos'
@@ -87,13 +87,13 @@ export function ShareDialog({ albumId, ids, onClose }: { albumId?: string; ids?:
     </>}>
       {url ? (
         <div className="stack">
-          <div className="callout success"><Icon name="check-circle" size={15} /><span>The link is ready. Anyone with it can open these photos on your Immich.</span></div>
+          <div className="callout success"><Icon name="check-circle" size={15} /><span>The link is ready. Anyone with it can open these photos.</span></div>
           <CopyField value={url} label="Share link" />
           <a href={url} target="_blank" rel="noreferrer" className="small">Open the shared page <Icon name="external" size={12} className="inline-ico" /></a>
         </div>
       ) : (
         <div className="stack">
-          <p className="muted small">Recipients open the link on your Immich server{connection?.public_url ? <> at <code>{connection.public_url.replace(/^https?:\/\//, '')}</code></> : null}.</p>
+          {connection?.public_url ? <p className="muted small">Recipients open the link at <code>{connection.public_url.replace(/^https?:\/\//, '')}</code>.</p> : null}
           <Field label="Label"><input value={label} onChange={e => setLabel(e.target.value)} placeholder="A weekend to remember" /></Field>
           <div className="two-col">
             <Field label="Expires" group><Select value={days} options={EXPIRY} onChange={setDays} label="Expires" /></Field>
@@ -104,6 +104,62 @@ export function ShareDialog({ albumId, ids, onClose }: { albumId?: string; ids?:
           {err && <div className="callout danger"><Icon name="alert" size={15} /><span>{err}</span></div>}
         </div>
       )}
+    </Modal>
+  )
+}
+
+const ROLES = [{ value: 'viewer' as const, label: 'Can look' }, { value: 'editor' as const, label: 'Can add photos' }]
+
+/** Who an album is shared with, among the people of this Pocket Photos. */
+export function AlbumPeopleDialog({ albumId, onClose }: { albumId: string; onClose: () => void }) {
+  const { user, bump } = useApp()
+  const { toast } = useToast()
+  const [album, setAlbum] = useState<Album | null>(null)
+  const [people, setPeople] = useState<{ email: string; name?: string }[]>([])
+  const [pick, setPick] = useState('')
+  const [role, setRole] = useState<'viewer' | 'editor'>('viewer')
+  const [busy, setBusy] = useState(false)
+  const [err, setErr] = useState('')
+  useEffect(() => {
+    const c = new AbortController()
+    photos.album(albumId, c.signal).then(setAlbum).catch(e => { if (!c.signal.aborted) setErr(errMsg(e)) })
+    photos.sharePeople(c.signal).then(setPeople).catch(() => {})
+    return () => c.abort()
+  }, [albumId])
+  const members = album?.members || []
+  const owner = members.find(m => m.role === 'owner')
+  const mine = !owner || (owner.email || '').toLowerCase() === (user?.email || '').toLowerCase()
+  const others = people.filter(p => !members.some(m => (m.email || '').toLowerCase() === p.email.toLowerCase()))
+  const run = async (f: () => Promise<unknown>, msg: string) => {
+    setBusy(true); setErr('')
+    try { await f(); setAlbum(await photos.album(albumId)); bump(); toast(msg) } catch (e) { setErr(errMsg(e)) } finally { setBusy(false) }
+  }
+  return (
+    <Modal title="People in this album" onClose={onClose} size="sm" footer={<button className="btn primary" onClick={onClose}>Done</button>}>
+      <div className="stack">
+        {!album && !err && <p className="muted small">Loading…</p>}
+        {album && <ul className="member-list">
+          {members.map(m => (
+            <li key={m.email || m.name} className="member-row">
+              <Icon name={m.role === 'owner' ? 'user' : 'users'} size={16} />
+              <span className="grow"><span className="ellipsis">{m.name || m.email}</span>{m.name && m.email ? <span className="muted xsmall"> {m.email}</span> : null}</span>
+              {m.role === 'owner' ? <span className="muted small">Owner</span> : mine ? <>
+                <Select value={m.role as 'viewer' | 'editor'} options={ROLES} label={`What ${m.name || m.email} can do`} onChange={r => run(() => photos.shareAlbum(albumId, m.email || '', r), 'Saved')} />
+                <button type="button" className="btn ghost icon-only sm" disabled={busy} aria-label={`Take ${m.name || m.email} off the album`} title="Take off" onClick={() => run(() => photos.unshareAlbum(albumId, m.email || ''), 'Taken off the album')}><Icon name="x" size={15} /></button>
+              </> : <span className="muted small">{m.role === 'editor' ? 'Can add photos' : 'Can look'}</span>}
+            </li>
+          ))}
+        </ul>}
+        {album && mine && (others.length ? (
+          <form className="row" onSubmit={e => { e.preventDefault(); if (pick) run(() => photos.shareAlbum(albumId, pick, role), 'Album shared').then(() => setPick('')) }}>
+            <Select value={pick} options={[{ value: '', label: 'Share with…' }, ...others.map(p => ({ value: p.email, label: p.name ? `${p.name} (${p.email})` : p.email }))]} label="Share with" onChange={setPick} />
+            <Select value={role} options={ROLES} label="What they can do" onChange={setRole} />
+            <button className="btn" disabled={busy || !pick}><Icon name="plus" size={15} />Share</button>
+          </form>
+        ) : <p className="muted small">Nobody else uses Pocket Photos here yet. People show up once they have signed in.</p>)}
+        {album && !mine && user?.email && <button type="button" className="btn" disabled={busy} onClick={() => run(() => photos.unshareAlbum(albumId, user.email), 'You left the album').then(onClose)}>Leave this album</button>}
+        {err && <div className="callout danger"><Icon name="alert" size={15} /><span>{err}</span></div>}
+      </div>
     </Modal>
   )
 }

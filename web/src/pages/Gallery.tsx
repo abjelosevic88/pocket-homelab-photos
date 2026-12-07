@@ -7,7 +7,7 @@ import { useApp } from '../lib/app-context'
 import type { GalleryView } from '../lib/nav'
 import { type Grouping, plural, thumb } from '../lib/photos'
 import type { Album, Asset, Person, PhotoQuery } from '../lib/types'
-import { AlbumPicker, ShareDialog } from '../components/dialogs'
+import { AlbumPeopleDialog, AlbumPicker, ShareDialog } from '../components/dialogs'
 import { Icon } from '../components/icons'
 import { Crumb, usePageTitle } from '../components/Layout'
 import { NeedsLibrary } from '../components/Library'
@@ -26,7 +26,7 @@ const SUB: Partial<Record<GalleryView, string>> = {
   trash: 'Restore what you want to keep. Immich empties the trash after its retention period.',
 }
 const GROUPINGS: { value: Grouping; label: string }[] = [{ value: 'all', label: 'All' }, { value: 'day', label: 'Days' }, { value: 'month', label: 'Months' }, { value: 'year', label: 'Years' }]
-const SEARCH_IN = [{ value: 'smart', label: 'What is in the photo', feature: 'smart_search' as const }, { value: 'filename', label: 'File names' }, { value: 'ocr', label: 'Text in photos', feature: 'ocr' as const }]
+const SEARCH_IN = [{ value: 'smart', label: 'What is in the photo', feature: 'smart_search' as const }, { value: 'metadata', label: 'Names, places, albums, people', native: true }, { value: 'filename', label: 'File names' }, { value: 'ocr', label: 'Text in photos', feature: 'ocr' as const }]
 const MEDIA = [{ value: '', label: 'Photos and videos' }, { value: 'IMAGE', label: 'Photos' }, { value: 'VIDEO', label: 'Videos' }]
 
 async function warmThumbnails(assets: Asset[], signal: AbortSignal) {
@@ -60,9 +60,10 @@ function GalleryInner({ view }: { view: GalleryView }) {
   const { id = '', place = '' } = useParams()
   const [sp, setSp] = useSearchParams()
   const navigate = useNavigate()
-  const { version, bump, grouping, setGrouping, density, setDensity, albums, feature } = useApp()
+  const { version, bump, grouping, setGrouping, density, setDensity, albums, feature, features } = useApp()
+  const native = features?.driver === 'native'
   // search modes the library has: hidden when it has none, disabled with the reason when it needs an add-on or is down
-  const searchModes = SEARCH_IN.filter(o => !o.feature || feature(o.feature).status !== 'unsupported').map(o => {
+  const searchModes = SEARCH_IN.filter(o => (!o.feature || feature(o.feature).status !== 'unsupported') && (!o.native || native)).map(o => {
     const f = o.feature ? feature(o.feature) : { status: 'ok' }
     return { value: o.value, label: f.status === 'ok' ? o.label : `${o.label} (${f.status === 'unavailable' ? 'temporarily unavailable' : 'not switched on'})`, disabled: f.status !== 'ok' }
   })
@@ -79,7 +80,7 @@ function GalleryInner({ view }: { view: GalleryView }) {
   const [selecting, setSelecting] = useState(false)
   const [viewer, setViewer] = useState<number | null>(null)
   const [order, setOrder] = useState<'desc' | 'asc'>('desc')
-  const [dialog, setDialog] = useState<'album' | 'share' | 'share-album' | 'trash' | 'delete' | 'rename' | 'delete-album' | 'name-person' | null>(null)
+  const [dialog, setDialog] = useState<'album' | 'share' | 'share-album' | 'album-people' | 'trash' | 'delete' | 'rename' | 'delete-album' | 'name-person' | null>(null)
   const [busy, setBusy] = useState(false)
   const [person, setPerson] = useState<Person | null>(null)
   // ?photo=<id>: one photo opened from a link (Pocket AI "@photos #…", other apps)
@@ -99,7 +100,8 @@ function GalleryInner({ view }: { view: GalleryView }) {
   const jumpDate = view === 'library' && /^\d{4}(-\d{2})?$/.test(sp.get('date') || '') ? sp.get('date')! : ''
   const [visibleMonth, setVisibleMonth] = useState('')
   const q = sp.get('q') || ''
-  const searchIn = sp.get('in') || (smartOK ? 'smart' : 'filename')
+  const plainIn = smartOK ? 'smart' : native ? 'metadata' : 'filename'
+  const searchIn = sp.get('in') || plainIn
   const type = sp.get('type') || ''
   const from = sp.get('from') || ''
   const until = sp.get('until') || ''
@@ -140,7 +142,7 @@ function GalleryInner({ view }: { view: GalleryView }) {
       delete f.from; delete f.until
       f.before = new Date(year, month, 1).toISOString()
     }
-    if (view === 'search' && q) { f.text = q; f.match = searchIn === 'ocr' ? 'ocr' : searchIn === 'filename' ? 'filename' : 'smart' }
+    if (view === 'search' && q) { f.text = q; f.match = searchIn === 'ocr' ? 'ocr' : searchIn === 'filename' ? 'filename' : searchIn === 'metadata' ? 'metadata' : 'smart' }
     return f
   }, [view, id, city, type, from, until, q, searchIn, jumpDate])
 
@@ -273,7 +275,8 @@ function GalleryInner({ view }: { view: GalleryView }) {
   const headerActions = (
     <>
       {view === 'album' && <>
-        <button type="button" className="btn" onClick={() => setDialog('share-album')}><Icon name="link" size={15} />Share</button>
+        <button type="button" className="btn" onClick={() => setDialog('album-people')}><Icon name="users" size={15} />People</button>
+        {feature('shared_links').status !== 'unsupported' && <button type="button" className="btn" onClick={() => setDialog('share-album')}><Icon name="link" size={15} />Share</button>}
         <MenuButton label="Album options" items={[
           { label: 'Rename…', icon: 'edit', onSelect: () => setDialog('rename') },
           'sep',
@@ -296,7 +299,7 @@ function GalleryInner({ view }: { view: GalleryView }) {
             <input name="q" key={q} defaultValue={q} placeholder="A beach at sunset, a red car, a birthday cake…" aria-label="Search photos" />
           </form>
           <div className="search-filters">
-            <Select value={searchIn} options={searchModes} onChange={v => setParam('in', v === (smartOK ? 'smart' : 'filename') ? '' : v)} label="Search in" size="sm" className="inline" />
+            <Select value={searchIn} options={searchModes} onChange={v => setParam('in', v === plainIn ? '' : v)} label="Search in" size="sm" className="inline" />
             <Select value={type} options={MEDIA} onChange={v => setParam('type', v)} label="Media" size="sm" className="inline" />
             <label className="date-filter"><span>From</span><input type="date" value={from} onChange={e => setParam('from', e.target.value)} /></label>
             <label className="date-filter"><span>Until</span><input type="date" value={until} onChange={e => setParam('until', e.target.value)} /></label>
@@ -317,7 +320,7 @@ function GalleryInner({ view }: { view: GalleryView }) {
           </> : <>
             <button type="button" className="btn ghost icon-only sm" disabled={!ids.length || busy} aria-label={view === 'favorites' ? 'Remove from favorites' : 'Add to favorites'} title={view === 'favorites' ? 'Remove from favorites' : 'Add to favorites'} onClick={() => act(view === 'favorites' ? 'unfavorite' : 'favorite')}><Icon name="heart" size={17} /></button>
             <button type="button" className="btn ghost icon-only sm" disabled={!ids.length} aria-label="Add to album" title="Add to album" onClick={() => setDialog('album')}><Icon name="album" size={17} /></button>
-            <button type="button" className="btn ghost icon-only sm" disabled={!ids.length} aria-label="Share selected photos" title="Share" onClick={() => setDialog('share')}><Icon name="link" size={17} /></button>
+            <button type="button" className="btn ghost icon-only sm" disabled={!ids.length} aria-label="Share selected photos" title="Share" hidden={feature('shared_links').status === 'unsupported'} onClick={() => setDialog('share')}><Icon name="link" size={17} /></button>
             <button type="button" className="btn ghost icon-only sm" disabled={!ids.length || busy} aria-label="Download selected photos as ZIP" title="Download as ZIP" onClick={downloadZip}><Icon name="download" size={17} /></button>
             <button type="button" className="btn ghost icon-only sm" disabled={!ids.length || busy} aria-label={view === 'archive' ? 'Move to library' : 'Archive'} title={view === 'archive' ? 'Move to library' : 'Archive'} onClick={() => act(view === 'archive' ? 'unarchive' : 'archive')}><Icon name="archive" size={17} /></button>
             {view === 'album' && <button type="button" className="btn ghost icon-only sm" disabled={!ids.length || busy} aria-label="Remove from this album" title="Remove from this album" onClick={() => act('remove')}><Icon name="minus" size={17} /></button>}
@@ -359,8 +362,9 @@ function GalleryInner({ view }: { view: GalleryView }) {
       {dialog === 'album' && <AlbumPicker ids={ids} onClose={() => setDialog(null)} onDone={() => { setDialog(null); setSelected(new Set()); setSelecting(false) }} />}
       {dialog === 'share' && <ShareDialog ids={ids} onClose={() => setDialog(null)} />}
       {dialog === 'share-album' && <ShareDialog albumId={id} onClose={() => setDialog(null)} />}
+      {dialog === 'album-people' && <AlbumPeopleDialog albumId={id} onClose={() => { setDialog(null); bump() }} />}
       {dialog === 'trash' && <Confirm title={`Move ${plural(ids.length, 'item')} to Recently deleted?`} message="You can restore them from Recently deleted." confirmLabel="Move to trash" onCancel={() => setDialog(null)} onConfirm={() => act('trash')} />}
-      {dialog === 'delete' && <Confirm title={`Delete ${plural(ids.length, 'item')} for good?`} message="The originals are removed from Immich. This can’t be undone." confirmLabel="Delete forever" onCancel={() => setDialog(null)} onConfirm={() => act('delete')} />}
+      {dialog === 'delete' && <Confirm title={`Delete ${plural(ids.length, 'item')} for good?`} message="The originals are removed from your library. This can’t be undone." confirmLabel="Delete forever" onCancel={() => setDialog(null)} onConfirm={() => act('delete')} />}
       {dialog === 'rename' && <Prompt title="Rename album" label="Album name" value={album?.name} onClose={() => setDialog(null)} onDone={async name => {
         try { await photos.renameAlbum(id, name); setDialog(null); bump(); toast('Album renamed') } catch (e) { toast(errMsg(e), 'err') }
       }} />}

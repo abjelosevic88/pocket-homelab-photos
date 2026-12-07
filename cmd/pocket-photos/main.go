@@ -46,6 +46,9 @@ func main() {
 		case "restore-verify":
 			runRestoreVerify(os.Args[2:])
 			return
+		case "move":
+			runMove(os.Args[2:])
+			return
 		case "reset-password":
 			runResetPassword(os.Args[2:])
 			return
@@ -62,6 +65,9 @@ Usage:
   pocket-photos restore -from BACKUP [-originals DIR] [-force]
                                        put a backup back on an empty install and check every original
   pocket-photos restore-verify      check the library's originals against the catalog (SHA-1)
+  pocket-photos move -to native -dry-run -target DIR [-users EMAILS] [-originals-from /data=/immich] [-workers 4] [-report FILE]
+                                       copy the Immich library into a Pocket library of its own and check it
+                                       (counts, SHA-1 of every original, exceptions); the install isn't changed
   pocket-photos reset-password [-email USER] [-password NEW]
                                        set a user's password (default: first user, random password printed)
   pocket-photos version             print version

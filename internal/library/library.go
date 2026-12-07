@@ -36,6 +36,7 @@ type (
 	Bucket          = core.PhotoBucket
 	Album           = core.PhotoAlbum
 	Member          = core.PhotoMember
+	MemberInput     = core.PhotoMemberInput
 	AlbumChange     = core.PhotoAlbumChange
 	Failure         = core.PhotoFailure
 	Person          = core.PhotoPerson
@@ -160,6 +161,8 @@ type Library interface {
 	Media(ctx context.Context, id string, kind MediaKind, o MediaOptions) (*Media, error)
 	Download(ctx context.Context, ids []string) (*Media, error)
 	Stack(ctx context.Context, ids []string) (*Stack, error)
+	GetStack(ctx context.Context, id string) (*Stack, error)
+	Unstack(ctx context.Context, id string) error
 	Edits(ctx context.Context, id string) ([]Edit, error)
 	SetEdits(ctx context.Context, id string, edits []Edit) error
 	ClearEdits(ctx context.Context, id string) error
@@ -171,6 +174,11 @@ type Library interface {
 	DeleteAlbum(ctx context.Context, id string) error
 	AddToAlbum(ctx context.Context, id string, ids []string) (*AlbumChange, error)
 	RemoveFromAlbum(ctx context.Context, id string, ids []string) (*AlbumChange, error)
+	// ShareAlbum shares an album with a person of this install (by email) as
+	// editor or viewer, or changes their role; only the album's owner can.
+	ShareAlbum(ctx context.Context, id string, m MemberInput) (*Album, error)
+	// UnshareAlbum takes a person off an album: the owner, or the person themselves.
+	UnshareAlbum(ctx context.Context, id, email string) error
 
 	People(ctx context.Context, q PeopleQuery) (*People, error)
 	Person(ctx context.Context, id string) (*Person, error)
@@ -206,3 +214,103 @@ type Identity struct{}
 func (Identity) ToSource(_, _, id string) string                           { return id }
 func (Identity) ToPocket(_, _, id string) string                           { return id }
 func (Identity) Put(context.Context, string, string, string, string) error { return nil }
+
+// ---- moving a library between drivers (internal/mover) ----
+
+// ExportAsset is a photo or video as the mover reads it from a library: the
+// asset in Pocket's shape and what a copy needs beyond it.
+type ExportAsset struct {
+	Asset
+	Checksum     string // SHA-1 of the original, 40 hex digits
+	Hidden       bool   // the moving part of a Live Photo: not on the timeline by itself
+	Locked       bool   // in a locked folder (needs the person's PIN to read)
+	Offline      bool   // the library knows it but can't reach its file
+	Edited       bool   // has viewer edits
+	TrashedAt    string // RFC 3339, when it went to the trash
+	FileModified string // RFC 3339
+	Orientation  int
+	// SourcePath is where the original is on the source's own disk ("" when
+	// unknown); the mover reads it there when it can, else through Media.
+	SourcePath string
+	Faces      []ExportFace
+	// UnassignedFaces are faces the source found but put on nobody (not carried:
+	// the ML add-on finds them again).
+	UnassignedFaces int
+}
+
+// ExportFace is a face box in fractions of the upright picture (0–1), and whose it is.
+type ExportFace struct {
+	PersonID       string
+	X1, Y1, X2, Y2 float64
+}
+
+// ExportAlbum is an album a person owns, with the people it is shared with and its photos.
+type ExportAlbum struct {
+	Album
+	CreatedAt string
+	AssetIDs  []string
+}
+
+// Exporter is a library the mover can read whole, one person at a time:
+// every photo (archived, in the trash, Live Photo parts too), the albums the
+// person owns, their stacks and the people in their photos.
+type Exporter interface {
+	ExportAssets(ctx context.Context, visit func(ExportAsset) error) error
+	ExportAlbums(ctx context.Context) ([]ExportAlbum, error)
+	ExportStacks(ctx context.Context) ([]Stack, error)
+	ExportPeople(ctx context.Context) ([]Person, error)
+}
+
+// Imported is what an import did with one photo.
+type Imported struct {
+	ID        string
+	Duplicate bool // the same bytes were there already under another ID (the ID now opens that photo)
+	Skipped   bool // it was there from an earlier run
+	Linked    bool // the original was hard-linked, not copied
+	Bytes     int64
+}
+
+// Importer is a library the mover can write into with everything kept: IDs,
+// dates, favourites, archive and trash, albums with their people, stacks, people
+// and their faces.
+type Importer interface {
+	// ImportAsset takes a photo in: open gives the original (path is a file on
+	// this machine that may be hard-linked instead of copied, "" if none).
+	ImportAsset(ctx context.Context, a ExportAsset, open func() (r io.ReadCloser, path string, err error)) (*Imported, error)
+	// LinkLive pairs a Live Photo's picture and its moving part.
+	LinkLive(ctx context.Context, pictureID, videoID string) error
+	// ImportAlbum and ImportStack say what they couldn't keep (a member
+	// without an account here, a photo that didn't come over).
+	ImportAlbum(ctx context.Context, a ExportAlbum) (problems []string, err error)
+	ImportStack(ctx context.Context, s Stack) (problems []string, err error)
+	ImportPerson(ctx context.Context, p Person) error
+	ImportFaces(ctx context.Context, assetID string, faces []ExportFace) error
+}
+
+// MoveCounts are what a person's library holds, counted the same way on both
+// sides of a move (the mover's report compares them).
+type MoveCounts struct {
+	Assets       int   `json:"assets"`
+	Images       int   `json:"images"`
+	Videos       int   `json:"videos"`
+	LiveParts    int   `json:"live_parts"` // a Live Photo's moving part (not on the timeline by itself)
+	LivePairs    int   `json:"live_pairs"`
+	Archived     int   `json:"archived"`
+	Trashed      int   `json:"trashed"`
+	Favorites    int   `json:"favorites"`
+	Located      int   `json:"located"` // with GPS
+	Albums       int   `json:"albums"`
+	AlbumPhotos  int   `json:"album_photos"` // photos in albums, counted once per album
+	AlbumMembers int   `json:"album_members"`
+	Stacks       int   `json:"stacks"`
+	StackPhotos  int   `json:"stack_photos"`
+	People       int   `json:"people"`
+	NamedPeople  int   `json:"named_people"`
+	Faces        int   `json:"faces"`
+	Bytes        int64 `json:"bytes"`
+}
+
+// MoveCounter is a library that counts itself for a move's report.
+type MoveCounter interface {
+	MoveCounts(ctx context.Context) (MoveCounts, error)
+}

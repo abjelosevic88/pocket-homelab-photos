@@ -15,8 +15,10 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode"
 
 	core "github.com/abjelosevic88/pocket-homelab-core/sdk"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/geonames"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
 )
 
@@ -106,25 +108,42 @@ func (l *Lib) where(q library.Query) (string, []any) {
 		}
 	}
 	if t := strings.TrimSpace(q.Text); t != "" {
-		like := "%" + likeEscape(strings.ToLower(t)) + "%"
 		switch q.Match {
-		case "filename":
-			w = append(w, `lower(a.name) LIKE ? ESCAPE '\'`)
-			args = append(args, like)
 		case "ocr":
 			w = append(w, `0`) // no text read from photos without the ML add-on
-		default: // metadata, and smart without ML: file name, place, camera, description, album, people
-			w = append(w, `(lower(a.name) LIKE ? ESCAPE '\' OR lower(a.city) LIKE ? ESCAPE '\' OR lower(a.state) LIKE ? ESCAPE '\'
-				OR lower(a.country) LIKE ? ESCAPE '\' OR lower(a.make || ' ' || a.model) LIKE ? ESCAPE '\' OR lower(a.lens) LIKE ? ESCAPE '\'
-				OR lower(a.description) LIKE ? ESCAPE '\'
-				OR EXISTS (SELECT 1 FROM native_album_assets aa JOIN native_albums al ON al.id=aa.album_id WHERE aa.asset_id=a.id AND lower(al.name) LIKE ? ESCAPE '\')
-				OR EXISTS (SELECT 1 FROM native_faces f JOIN native_people p ON p.id=f.person_id WHERE f.asset_id=a.id AND lower(p.name) LIKE ? ESCAPE '\'))`)
-			for i := 0; i < 9; i++ {
-				args = append(args, like)
+		default: // metadata, filename, and smart without ML: file name, place, camera, description, album, people
+			col := ""
+			if q.Match == "filename" {
+				col = "name"
+			}
+			if expr := ftsQuery(t, col); expr != "" {
+				w = append(w, `a.id IN (SELECT i.asset_id FROM native_search s JOIN native_search_ids i ON i.n = s.rowid WHERE native_search MATCH ?)`)
+				args = append(args, expr)
+			} else {
+				w = append(w, `0`)
 			}
 		}
 	}
 	return strings.Join(w, " AND "), args
+}
+
+// ftsQuery turns what a person typed into an FTS5 query: every word must be
+// there, each as the start of a word ("lond" finds London), the words of a
+// file name kept together ("IMG_1234"). col limits it to one column.
+func ftsQuery(text, col string) string {
+	var parts []string
+	for _, f := range strings.Fields(text) {
+		f = strings.ReplaceAll(f, `"`, " ")
+		if !strings.ContainsFunc(f, func(r rune) bool { return unicode.IsLetter(r) || unicode.IsDigit(r) }) {
+			continue
+		}
+		p := `"` + f + `"*`
+		if col != "" {
+			p = col + " : " + p
+		}
+		parts = append(parts, p)
+	}
+	return strings.Join(parts, " AND ")
 }
 
 func (l *Lib) Timeline(ctx context.Context, q library.Query) ([]library.Bucket, error) {
@@ -160,6 +179,9 @@ func (l *Lib) Search(ctx context.Context, q library.Query) (*library.Page, error
 	dir, cmp := "DESC", "<"
 	if q.Order == "asc" {
 		dir, cmp = "ASC", ">"
+	}
+	if q.Order == "random" {
+		return l.random(ctx, where, args, q)
 	}
 	if q.Cursor != "" {
 		b, err := base64.RawURLEncoding.DecodeString(q.Cursor)
@@ -209,6 +231,33 @@ func (l *Lib) Search(ctx context.Context, q library.Query) (*library.Page, error
 		page.Items = append(page.Items, a.toAsset(q.Details, people))
 	}
 	return page, nil
+}
+
+// random is a page of photos picked at random (no cursor: every call is a new pick).
+func (l *Lib) random(ctx context.Context, where string, args []any, q library.Query) (*library.Page, error) {
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	limit = min(limit, 1000)
+	rows, err := l.s.r.QueryContext(ctx, `SELECT `+rowCols+` FROM native_assets a WHERE `+where+fmt.Sprintf(` ORDER BY random() LIMIT %d`, limit), args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	page := &library.Page{Items: []library.Asset{}}
+	for rows.Next() {
+		a, err := scanRow(rows)
+		if err != nil {
+			return nil, err
+		}
+		var people []library.PersonRef
+		if q.Details {
+			people = l.s.peopleOn(ctx, a.ID)
+		}
+		page.Items = append(page.Items, a.toAsset(q.Details, people))
+	}
+	return page, rows.Err()
 }
 
 func (l *Lib) Map(ctx context.Context) ([]library.Marker, error) {
@@ -269,8 +318,13 @@ func (l *Lib) Memories(ctx context.Context, on string) ([]library.Memory, error)
 	return out, rows.Err()
 }
 
+// ReverseGeocode names a place offline (GeoNames, in the app): nothing is sent anywhere.
 func (l *Lib) ReverseGeocode(ctx context.Context, lat, lon float64) (*library.Place, error) {
-	return nil, library.Errorf(library.ErrNotSupported, "place names aren't looked up in the Pocket library yet")
+	p, ok := geonames.Lookup(lat, lon)
+	if !ok {
+		return nil, library.ErrNotFound
+	}
+	return &library.Place{City: p.City, State: p.State, Country: p.Country, Lat: &lat, Lon: &lon}, nil
 }
 
 func (l *Lib) Asset(ctx context.Context, id string) (*library.Asset, error) {
@@ -564,6 +618,64 @@ func (l *Lib) Stack(ctx context.Context, ids []string) (*library.Stack, error) {
 	return &st, tx.Commit()
 }
 
+// GetStack is a stack whose top photo the person may see, with the photos on it they may see.
+func (l *Lib) GetStack(ctx context.Context, id string) (*library.Stack, error) {
+	var st library.Stack
+	err := l.s.qr(ctx, `SELECT id, primary_id FROM native_stacks WHERE id=?`, id).Scan(&st.ID, &st.PrimaryID)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, library.ErrNotFound
+	}
+	if err != nil {
+		return nil, err
+	}
+	if _, err := l.asset(ctx, st.PrimaryID); err != nil {
+		return nil, library.ErrNotFound
+	}
+	rows, err := l.s.r.QueryContext(ctx, `SELECT a.id FROM native_assets a WHERE a.stack_id=? AND a.trashed_at IS NULL
+		ORDER BY a.id = ? DESC, a.sort_at DESC, a.id`, id, st.PrimaryID)
+	if err != nil {
+		return nil, err
+	}
+	var ids []string
+	for rows.Next() {
+		var aid string
+		if rows.Scan(&aid) == nil {
+			ids = append(ids, aid)
+		}
+	}
+	rows.Close()
+	for _, aid := range ids {
+		if _, err := l.asset(ctx, aid); err == nil {
+			st.IDs = append(st.IDs, aid)
+		}
+	}
+	return &st, nil
+}
+
+// Unstack takes a stack apart: its photos stay, each on its own again.
+func (l *Lib) Unstack(ctx context.Context, id string) error {
+	var owner int64
+	err := l.s.qr(ctx, `SELECT owner_id FROM native_stacks WHERE id=?`, id).Scan(&owner)
+	if errors.Is(err, sql.ErrNoRows) || (err == nil && owner != l.u.ID) {
+		return library.ErrNotFound
+	}
+	if err != nil {
+		return err
+	}
+	tx, err := l.s.w.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, `UPDATE native_assets SET stack_id=NULL WHERE stack_id=?`, id); err != nil {
+		return err
+	}
+	if _, err := tx.ExecContext(ctx, `DELETE FROM native_stacks WHERE id=?`, id); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
 func contains(v []string, s string) bool {
 	for _, x := range v {
 		if x == s {
@@ -773,6 +885,59 @@ func (l *Lib) RemoveFromAlbum(ctx context.Context, id string, ids []string) (*li
 		ch.Done = append(ch.Done, ids[i])
 	}
 	return ch, nil
+}
+
+// ShareAlbum shares an album with another person of this install, or changes their role.
+func (l *Lib) ShareAlbum(ctx context.Context, id string, m library.MemberInput) (*library.Album, error) {
+	if _, role, err := l.albumAccess(ctx, id); err != nil {
+		return nil, err
+	} else if role != "owner" {
+		return nil, library.Errorf(library.ErrNotFound, "only the album's owner can share it")
+	}
+	if m.Role != "editor" && m.Role != "viewer" {
+		return nil, library.Errorf(library.ErrInvalid, "the role is editor or viewer")
+	}
+	var uid int64
+	err := l.s.qr(ctx, `SELECT id FROM users WHERE lower(email)=lower(?)`, strings.TrimSpace(m.Email)).Scan(&uid)
+	if errors.Is(err, sql.ErrNoRows) {
+		return nil, library.Errorf(library.ErrInvalid, "nobody with that email uses Pocket Photos here")
+	}
+	if err != nil {
+		return nil, err
+	}
+	if uid == l.u.ID {
+		return nil, library.Errorf(library.ErrInvalid, "it is your own album")
+	}
+	now := l.s.stamp()
+	if _, err := l.s.w.ExecContext(ctx, `INSERT INTO native_album_members(album_id, user_id, role, added_at) VALUES(?,?,?,?)
+		ON CONFLICT(album_id, user_id) DO UPDATE SET role=excluded.role`, id, uid, m.Role, now); err != nil {
+		return nil, err
+	}
+	_, _ = l.s.w.ExecContext(ctx, `UPDATE native_albums SET updated_at=? WHERE id=?`, now, id)
+	return l.readAlbum(ctx, id, true)
+}
+
+// UnshareAlbum takes a person off an album (the owner, or the person leaving it).
+func (l *Lib) UnshareAlbum(ctx context.Context, id, email string) error {
+	_, role, err := l.albumAccess(ctx, id)
+	if err != nil {
+		return err
+	}
+	var uid int64
+	if err := l.s.qr(ctx, `SELECT id FROM users WHERE lower(email)=lower(?)`, strings.TrimSpace(email)).Scan(&uid); err != nil {
+		return library.ErrNotFound
+	}
+	if role != "owner" && uid != l.u.ID {
+		return library.Errorf(library.ErrNotFound, "only the album's owner can take people off it")
+	}
+	res, err := l.s.w.ExecContext(ctx, `DELETE FROM native_album_members WHERE album_id=? AND user_id=?`, id, uid)
+	if err != nil {
+		return err
+	}
+	if n, _ := res.RowsAffected(); n == 0 {
+		return library.ErrNotFound
+	}
+	return nil
 }
 
 // ---- people (faces come with the ML add-on, or with a library moved in) ----
