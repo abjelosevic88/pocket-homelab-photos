@@ -53,24 +53,26 @@ function PeopleInner() {
   const [more, setMore] = useState(false)
   const [error, setError] = useState('')
   const [naming, setNaming] = useState<Person | null>(null)
+  const [hidden, setHidden] = useState(false)
   useEffect(() => {
     const c = new AbortController()
-    photos.people(page, 100, c.signal)
+    photos.people(page, 100, c.signal, hidden)
       .then(v => { setPeople(old => (page > 1 && old ? [...old, ...v.items] : v.items)); setMore(!!v.more) })
       .catch(e => { if (!isAbort(e)) setError(errMsg(e)) })
     return () => c.abort()
-  }, [page, version])
+  }, [page, version, hidden])
   const named = people?.filter(p => p.name) || []
   return (
     <div className="page">
-      <PageHeader title="People" sub={people?.length ? (named.length === people.length ? plural(people.length, 'person', 'people') : `${plural(named.length, 'person', 'people')} named · ${people.length} found`) : 'The people who make your photos yours.'} />
+      <PageHeader title="People" sub={people?.length ? (named.length === people.length ? plural(people.length, 'person', 'people') : `${plural(named.length, 'person', 'people')} named · ${people.length} found`) : 'The people who make your photos yours.'}
+        actions={<button type="button" className={`btn ${hidden ? 'active' : ''}`} aria-pressed={hidden} onClick={() => { setPage(1); setPeople(null); setHidden(h => !h) }}><Icon name={hidden ? 'eye-off' : 'eye'} size={15} />{hidden ? 'Hide hidden people' : 'Show hidden people'}</button>} />
       <FeatureNote feature={feature('faces')} what="Finding faces" />
       {error && <div className="callout danger"><Icon name="alert" size={15} /><span>{error}</span></div>}
       {!people && !error && <Loading />}
       {people && !people.length && <Empty icon="users" title="No people found yet">Faces are found as your library is worked through. They show up here.</Empty>}
       <div className="people">
         {people?.map(p => (
-          <div key={p.id} className="person">
+          <div key={p.id} className={`person ${p.hidden ? 'is-hidden' : ''}`} title={p.hidden ? 'Hidden from People' : undefined}>
             <Link to={`/people/${p.id}`} className="person-face"><img src={faceThumb(p.id)} alt="" loading="lazy" /></Link>
             {p.name ? <Link to={`/people/${p.id}`} className="person-name ellipsis">{p.name}</Link> : <button type="button" className="link-btn person-name" onClick={() => setNaming(p)}>Add a name</button>}
           </div>

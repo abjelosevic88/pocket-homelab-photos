@@ -23,14 +23,13 @@ import (
 )
 
 // Features: what the Pocket library does today. Smart search, faces and text
-// in photos need the ML add-on (the last phase); shared links and the viewer's
-// reversible edits aren't built yet.
+// in photos come with the ML add-on, each switched on by itself (ml.go);
+// shared links and the viewer's reversible edits aren't built yet.
 func (l *Lib) Features(ctx context.Context) (library.Features, error) {
-	ml := library.Feature{Status: core.PhotoFeatureNeedsAddon, Reason: "needs the ML add-on"}
 	f := library.Features{Contract: core.PhotosContract, Driver: library.DriverNative, Features: map[string]library.Feature{
-		core.PhotoFeatureSmartSearch: {Status: core.PhotoFeatureNeedsAddon, Reason: "Smart search needs the ML add-on; searching by file name, place and camera works"},
-		core.PhotoFeatureFaces:       ml,
-		core.PhotoFeatureOCR:         ml,
+		core.PhotoFeatureSmartSearch: l.s.mlFeature(ctx, jobEmbed),
+		core.PhotoFeatureFaces:       l.s.mlFeature(ctx, jobFaces),
+		core.PhotoFeatureOCR:         l.s.mlFeature(ctx, jobOCR),
 		core.PhotoFeatureMemories:    {Status: core.PhotoFeatureOK},
 		core.PhotoFeatureMap:         {Status: core.PhotoFeatureOK},
 		core.PhotoFeatureSharedLinks: {Status: core.PhotoFeatureUnsupported, Reason: "The Pocket library has no shared links yet"},
@@ -51,7 +50,11 @@ func (l *Lib) Stats(ctx context.Context) (*library.Stats, error) {
 }
 
 // where builds the filter of a query: the clause and its arguments.
-func (l *Lib) where(q library.Query) (string, []any) {
+func (l *Lib) where(q library.Query) (string, []any) { return l.whereText(q, true) }
+
+// whereText is where, with the words left out when withText is false (smart
+// search matches them itself); the other rules stay as for a text search.
+func (l *Lib) whereText(q library.Query, withText bool) (string, []any) {
 	var w []string
 	var args []any
 	if q.AlbumID != "" {
@@ -107,10 +110,15 @@ func (l *Lib) where(q library.Query) (string, []any) {
 			args = append(args, clockString(t))
 		}
 	}
-	if t := strings.TrimSpace(q.Text); t != "" {
+	if t := strings.TrimSpace(q.Text); t != "" && withText {
 		switch q.Match {
-		case "ocr":
-			w = append(w, `0`) // no text read from photos without the ML add-on
+		case "ocr": // the text the ML add-on read in the photos
+			if expr := ftsQuery(t, ""); expr != "" {
+				w = append(w, `a.id IN (SELECT asset_id FROM native_ocr WHERE native_ocr MATCH ?)`)
+				args = append(args, "text : ("+expr+")")
+			} else {
+				w = append(w, `0`)
+			}
 		default: // metadata, filename, and smart without ML: file name, place, camera, description, album, people
 			col := ""
 			if q.Match == "filename" {
@@ -166,11 +174,21 @@ func (l *Lib) Timeline(ctx context.Context, q library.Query) ([]library.Bucket, 
 }
 
 type cursor struct {
-	At string `json:"a"`
-	ID string `json:"i"`
+	At string `json:"a,omitempty"`
+	ID string `json:"i,omitempty"`
+	O  int    `json:"o,omitempty"` // smart search: the place in the ranking
 }
 
+// smartMax is how many photos a smart search ranks (the closest first).
+const smartMax = 1000
+
 func (l *Lib) Search(ctx context.Context, q library.Query) (*library.Page, error) {
+	if t := strings.TrimSpace(q.Text); t != "" && q.Match == "smart" && q.Order != "random" {
+		// without the ML add-on (off, or away now) this is the metadata search below
+		if cands, ok := l.s.smartCandidates(ctx, t, smartMax); ok {
+			return l.smartSearch(ctx, q, cands)
+		}
+	}
 	where, args := l.where(q)
 	col := "a.sort_at"
 	if q.Sort == "added" {
@@ -224,6 +242,73 @@ func (l *Lib) Search(ctx context.Context, q library.Query) (*library.Page, error
 		list = list[:limit]
 	}
 	for _, a := range list {
+		var people []library.PersonRef
+		if q.Details {
+			people = l.s.peopleOn(ctx, a.ID)
+		}
+		page.Items = append(page.Items, a.toAsset(q.Details, people))
+	}
+	return page, nil
+}
+
+// smartSearch is a page of the photos closest to the words that pass the
+// query's other filters (and the person's access), closest first.
+func (l *Lib) smartSearch(ctx context.Context, q library.Query, cands []scored) (*library.Page, error) {
+	off := 0
+	if q.Cursor != "" {
+		b, err := base64.RawURLEncoding.DecodeString(q.Cursor)
+		var c cursor
+		if err != nil || json.Unmarshal(b, &c) != nil || c.O < 0 {
+			return nil, library.Errorf(library.ErrInvalid, "invalid cursor")
+		}
+		off = c.O
+	}
+	limit := q.Limit
+	if limit <= 0 {
+		limit = 100
+	}
+	limit = min(limit, 1000)
+	where, args := l.whereText(q, false)
+	found := map[string]*row{}
+	for i := 0; i < len(cands); i += 500 {
+		chunk := cands[i:min(len(cands), i+500)]
+		a := append([]any{}, args...)
+		for _, c := range chunk {
+			a = append(a, c.id)
+		}
+		rows, err := l.s.r.QueryContext(ctx, `SELECT `+rowCols+` FROM native_assets a WHERE `+where+` AND a.id IN (?`+strings.Repeat(",?", len(chunk)-1)+`)`, a...)
+		if err != nil {
+			return nil, err
+		}
+		for rows.Next() {
+			r, err := scanRow(rows)
+			if err != nil {
+				rows.Close()
+				return nil, err
+			}
+			found[r.ID] = r
+		}
+		rows.Close()
+		if err := rows.Err(); err != nil {
+			return nil, err
+		}
+	}
+	var list []*row
+	for _, c := range cands {
+		if r := found[c.id]; r != nil {
+			list = append(list, r)
+		}
+	}
+	page := &library.Page{Items: []library.Asset{}}
+	if off >= len(list) {
+		return page, nil
+	}
+	end := min(len(list), off+limit)
+	if end < len(list) {
+		b, _ := json.Marshal(cursor{O: end})
+		page.Next = base64.RawURLEncoding.EncodeToString(b)
+	}
+	for _, a := range list[off:end] {
 		var people []library.PersonRef
 		if q.Details {
 			people = l.s.peopleOn(ctx, a.ID)
@@ -950,8 +1035,9 @@ func (l *Lib) People(ctx context.Context, q library.PeopleQuery) (*library.Peopl
 	page := max(q.Page, 1)
 	out := &library.People{Items: []library.Person{}}
 	_ = l.s.qr(ctx, `SELECT COUNT(1) FROM native_people WHERE owner_id=? AND (hidden=0 OR ?)`, l.u.ID, q.Hidden).Scan(&out.Total)
-	rows, err := l.s.r.QueryContext(ctx, `SELECT id, name, birth_date, hidden FROM native_people WHERE owner_id=? AND (hidden=0 OR ?)
-		ORDER BY name='' , name, id LIMIT ? OFFSET ?`, l.u.ID, q.Hidden, size, (page-1)*size)
+	// named people first, then the people found most often (as Immich lists them)
+	rows, err := l.s.r.QueryContext(ctx, `SELECT p.id, p.name, p.birth_date, p.hidden FROM native_people p WHERE p.owner_id=? AND (p.hidden=0 OR ?)
+		ORDER BY p.hidden, p.name='', (SELECT COUNT(1) FROM native_faces f WHERE f.person_id=p.id) DESC, p.name, p.id LIMIT ? OFFSET ?`, l.u.ID, q.Hidden, size, (page-1)*size)
 	if err != nil {
 		return nil, err
 	}
@@ -984,10 +1070,6 @@ func (l *Lib) RenamePerson(ctx context.Context, id, name string) (*library.Perso
 		return nil, err
 	}
 	return l.Person(ctx, id)
-}
-
-func (l *Lib) PersonThumbnail(ctx context.Context, id string) (*library.Media, error) {
-	return nil, library.Errorf(library.ErrNotFound, "no face picture yet")
 }
 
 // ---- shared links (not in the Pocket library yet) ----

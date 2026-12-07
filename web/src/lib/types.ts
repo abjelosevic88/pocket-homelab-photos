@@ -73,6 +73,20 @@ export interface LibraryStatus {
   holds?: { id: string; reason: string; expires: string }[]
 }
 
+/** The ML add-on (Settings → Your photo library, GET /library/ml). */
+export interface MLStatus {
+  driver: string
+  configured: boolean
+  answering: boolean
+  error?: string
+  url?: string
+  version?: string
+  switches: { smart_search: boolean; faces: boolean; ocr: boolean }
+  addon?: Record<'embed' | 'faces' | 'ocr', { state: string; model: string; error?: string }>
+  features?: Partial<Record<'smart_search' | 'faces' | 'ocr', Feature>>
+  progress?: { photos: number; done: Record<string, number>; queued: Record<string, number>; failed: Record<string, number>; people: number; faces: number }
+}
+
 export interface ImmichCompat { version: string; tested: boolean; tested_min: string; tested_max: string }
 
 // ---------- Pocket's library contract (sdk/photos.go in Pocket Core) ----------

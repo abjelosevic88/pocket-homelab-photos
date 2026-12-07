@@ -84,6 +84,11 @@ type Service struct {
 	exif    *exifTool
 	now     func() time.Time
 	quiet   atomic.Bool // SetQuiet
+
+	ml    mlState   // the ML add-on (ml.go)
+	vec   vecIndex  // smart search's vectors in memory
+	texts textVecs  // the vectors of recent searches
+	faces faceCache // each person's faces with vectors, for matching new ones (faces.go)
 }
 
 // Open prepares LIBRARY_DIR and the catalog. It starts nothing: Start runs the jobs.

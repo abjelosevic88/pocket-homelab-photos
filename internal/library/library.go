@@ -130,6 +130,21 @@ type PeopleQuery struct {
 	Hidden     bool
 }
 
+// PersonPatch changes a person (nil: unchanged).
+type PersonPatch struct {
+	Name      *string `json:"name,omitempty"`
+	Hidden    *bool   `json:"hidden,omitempty"`
+	BirthDate *string `json:"birth_date,omitempty"` // "2019-04-02", "" clears it
+}
+
+// PeopleEditor is a library whose people can be hidden and merged (both
+// drivers): PATCH /api/v1/photos/people/{id} and POST …/{id}/merge.
+type PeopleEditor interface {
+	UpdatePerson(ctx context.Context, id string, p PersonPatch) (*Person, error)
+	// MergePeople puts the faces of ids on into and removes them.
+	MergePeople(ctx context.Context, into string, ids []string) (*Person, error)
+}
+
 // Checker is a library that can say which files it already has before they
 // are sent: SHA-1 checksums (40 hex digits) in, checksum → photo ID out for
 // those it holds (the trash included). The phone app asks before uploading.

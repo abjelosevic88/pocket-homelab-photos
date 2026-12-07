@@ -455,3 +455,10 @@ body.viewer-open pocket-ask-launcher:not([open]) { display: none; }
 .member-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .member-row { display: flex; align-items: center; gap: 10px; min-height: 36px; }
 .member-row .grow { min-width: 0; }
+/* "Same person as…" (MergePeople.tsx) and hidden people */
+.merge-people { max-height: 56vh; overflow: auto; padding: 4px; }
+.person.pick { background: none; border: 0; padding: 0; cursor: pointer; font: inherit; }
+.person.pick .person-face { position: relative; }
+.person.pick.picked .person-face { box-shadow: 0 0 0 3px var(--accent); }
+.person-check { position: absolute; inset: 0; display: grid; place-items: center; background: color-mix(in srgb, var(--accent) 45%, transparent); color: #fff; }
+.person.is-hidden .person-face { opacity: .45; }

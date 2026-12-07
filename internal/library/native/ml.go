@@ -1,0 +1,657 @@
+package native
+
+// The ML add-on (docs/ml.md): smart search, faces and text in photos, each
+// switched on by itself. The add-on is reached over HTTP (internal/mlclient)
+// and keeps nothing; its answers are kept here (migration 0007). Whatever it
+// does is worked through by jobs like the pictures are; a job waits (without
+// counting as failed) while the add-on is down, and a catch-up ("scan
+// missing") queues every photo it hasn't read yet: when a feature is switched
+// on late, after failures, when the add-on's model changes, and after a
+// library is moved in. Browsing never waits for it; search falls back to the
+// metadata search while it is away.
+
+import (
+	"context"
+	"encoding/binary"
+	"errors"
+	"fmt"
+	"math"
+	"os"
+	"sort"
+	"strings"
+	"sync"
+	"time"
+
+	core "github.com/abjelosevic88/pocket-homelab-core/sdk"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/mlclient"
+)
+
+// The ML jobs: one per photo and feature.
+const (
+	jobEmbed = "embed"
+	jobFaces = "faces"
+	jobOCR   = "ocr"
+)
+
+var mlJobs = []string{jobEmbed, jobFaces, jobOCR}
+
+// ML is the add-on as the library uses it (*mlclient.Client; a fake in tests).
+type ML interface {
+	Health(ctx context.Context) (*mlclient.Health, error)
+	EmbedImage(ctx context.Context, jpeg []byte) ([]float32, string, error)
+	EmbedText(ctx context.Context, text string) ([]float32, string, error)
+	Faces(ctx context.Context, jpeg []byte, boxes []mlclient.Box) (*mlclient.FacesResult, error)
+	OCR(ctx context.Context, jpeg []byte) (*mlclient.OCRResult, error)
+}
+
+// MLSwitches are the features the admin switched on (Settings → Your photo library).
+type MLSwitches struct {
+	SmartSearch bool `json:"smart_search"`
+	Faces       bool `json:"faces"`
+	OCR         bool `json:"ocr"`
+}
+
+func (w MLSwitches) on(job string) bool {
+	switch job {
+	case jobEmbed:
+		return w.SmartSearch
+	case jobFaces:
+		return w.Faces
+	case jobOCR:
+		return w.OCR
+	}
+	return false
+}
+
+// mlState is the add-on as last seen.
+type mlState struct {
+	mu       sync.Mutex
+	client   ML
+	switches func() MLSwitches
+	health   *mlclient.Health
+	err      error
+	checked  time.Time
+	models   map[string]string // job → the model last caught up with (a change queues the library again)
+}
+
+// SetML connects the add-on (nil: none). switches says which features are on.
+func (s *Service) SetML(client ML, switches func() MLSwitches) {
+	s.ml.mu.Lock()
+	s.ml.client, s.ml.switches = client, switches
+	s.ml.health, s.ml.err, s.ml.checked = nil, nil, time.Time{}
+	s.ml.mu.Unlock()
+}
+
+// MLConfigured says whether the add-on is set up at all (ML_URL).
+func (s *Service) MLConfigured() bool {
+	s.ml.mu.Lock()
+	defer s.ml.mu.Unlock()
+	return s.ml.client != nil
+}
+
+// MLSwitchesNow are the features switched on now.
+func (s *Service) MLSwitchesNow() MLSwitches {
+	s.ml.mu.Lock()
+	f := s.ml.switches
+	s.ml.mu.Unlock()
+	if f == nil {
+		return MLSwitches{}
+	}
+	return f()
+}
+
+// MLHealth is the add-on's state, asked again when older than 15 s (force: now).
+func (s *Service) MLHealth(ctx context.Context, force bool) (*mlclient.Health, error) {
+	s.ml.mu.Lock()
+	c := s.ml.client
+	if c == nil {
+		s.ml.mu.Unlock()
+		return nil, nil
+	}
+	if !force && time.Since(s.ml.checked) < 15*time.Second {
+		h, err := s.ml.health, s.ml.err
+		s.ml.mu.Unlock()
+		return h, err
+	}
+	s.ml.mu.Unlock()
+	h, err := c.Health(ctx)
+	if ctx.Err() != nil {
+		return h, err
+	}
+	s.ml.mu.Lock()
+	was := s.ml.health
+	s.ml.health, s.ml.err, s.ml.checked = h, err, time.Now()
+	s.ml.mu.Unlock()
+	if (was == nil) != (h == nil) {
+		if h != nil {
+			s.log.Info("ML add-on is answering", "version", h.Version)
+		} else {
+			s.log.Warn("ML add-on isn't answering: smart search falls back to the metadata search; faces and text wait", "error", err)
+		}
+	}
+	return h, err
+}
+
+// markMLDown is a call that found the add-on away: it is asked again in 15 s.
+func (s *Service) markMLDown(err error) {
+	s.ml.mu.Lock()
+	if s.ml.health != nil {
+		s.log.Warn("ML add-on stopped answering", "error", err)
+	}
+	s.ml.health, s.ml.err, s.ml.checked = nil, err, time.Now()
+	s.ml.mu.Unlock()
+}
+
+// mlReady gives the add-on and the model of a job's feature when it is switched on and answering.
+func (s *Service) mlReady(ctx context.Context, job string) (ML, string, bool) {
+	s.ml.mu.Lock()
+	c, sw := s.ml.client, s.ml.switches
+	s.ml.mu.Unlock()
+	if c == nil || sw == nil || !sw().on(job) {
+		return nil, "", false
+	}
+	h, _ := s.MLHealth(ctx, false)
+	model, ok := h.Ready(job)
+	return c, model, ok
+}
+
+// mlWatch asks the add-on how it is every minute and catches up when it
+// comes back, when a feature is switched on or its model changes.
+func (s *Service) mlWatch(ctx context.Context) {
+	t := time.NewTicker(time.Minute)
+	defer t.Stop()
+	lastRetry := time.Now()
+	for {
+		retry := time.Since(lastRetry) > 24*time.Hour
+		if retry {
+			lastRetry = time.Now()
+		}
+		if s.MLConfigured() && !s.quiet.Load() {
+			if _, err := s.MLHealth(ctx, true); err == nil {
+				s.CatchUpML(ctx, retry)
+			}
+		}
+		select {
+		case <-ctx.Done():
+			return
+		case <-t.C:
+		}
+	}
+}
+
+// CatchUpML queues ML work for every photo a switched-on feature hasn't read
+// with its current model ("scan missing"): photos moved in, added while the
+// add-on was away, read with an older model. retryFailed queues the ones that
+// failed again too. It does nothing for a feature that is off or not answering.
+func (s *Service) CatchUpML(ctx context.Context, retryFailed bool) int {
+	queued := 0
+	for _, job := range mlJobs {
+		_, model, ok := s.mlReady(ctx, job)
+		if !ok {
+			continue
+		}
+		s.ml.mu.Lock()
+		if s.ml.models == nil {
+			s.ml.models = map[string]string{}
+		}
+		changed := s.ml.models[job] != model
+		s.ml.models[job] = model
+		s.ml.mu.Unlock()
+		if retryFailed {
+			if _, err := s.w.ExecContext(ctx, `UPDATE native_jobs SET state='queued', attempts=0, error='', run_after=? WHERE kind=? AND state='failed'`, s.stamp(), job); err != nil {
+				s.log.Warn("ML catch-up", "kind", job, "error", err)
+			}
+		}
+		kind := ""
+		if job == jobOCR {
+			kind = ` AND a.kind='image'`
+		}
+		order := ""
+		if job == jobFaces {
+			// photos with faces moved in first: they make each person's reference
+			order = ` ORDER BY EXISTS (SELECT 1 FROM native_faces f WHERE f.asset_id=a.id AND f.person_id IS NOT NULL AND f.embedding IS NULL) DESC, a.sort_at DESC`
+		} else {
+			order = ` ORDER BY a.sort_at DESC`
+		}
+		now := s.stamp()
+		res, err := s.w.ExecContext(ctx, `INSERT INTO native_jobs(kind, asset_id, run_after, created_at, updated_at)
+			SELECT ?, a.id, ?, ?, ? FROM native_assets a WHERE a.thumb_at<>'' AND a.live_of IS NULL AND a.trashed_at IS NULL`+kind+`
+			AND NOT EXISTS (SELECT 1 FROM native_ml m WHERE m.asset_id=a.id AND m.kind=? AND m.model=?)`+order+`
+			ON CONFLICT(kind, asset_id) DO NOTHING`, job, now, now, now, job, model)
+		if err != nil {
+			s.log.Warn("ML catch-up", "kind", job, "error", err)
+			continue
+		}
+		if n, _ := res.RowsAffected(); n > 0 {
+			queued += int(n)
+			s.log.Info("ML add-on: photos to read", "feature", job, "model", model, "count", n, "model_changed", changed)
+		}
+		if job == jobEmbed && changed {
+			s.vec.reset()
+		}
+	}
+	if queued > 0 {
+		s.Kick()
+	}
+	return queued
+}
+
+// queueML queues a photo's ML work once its pictures are made.
+func (s *Service) queueML(ctx context.Context, a *row) {
+	if a.LiveOf.Valid || a.TrashedAt.Valid {
+		return
+	}
+	sw := s.MLSwitchesNow()
+	if !s.MLConfigured() {
+		return
+	}
+	for _, job := range mlJobs {
+		if !sw.on(job) || (job == jobOCR && a.Kind != "image") {
+			continue
+		}
+		_ = s.enqueue(ctx, job, a.ID)
+	}
+}
+
+// mlWorker runs the jobs of one ML feature: only while it is switched on and
+// the add-on answers, so nothing fails because the add-on is away.
+func (s *Service) mlWorker(ctx context.Context, job string) {
+	for ctx.Err() == nil {
+		wake := s.woken()
+		ok := false
+		// an old library kept read-only after a switch isn't read any more
+		if _, _, ready := s.mlReady(ctx, job); ready && !s.quiet.Load() {
+			var err error
+			ok, err = s.runOne(ctx, job)
+			if err != nil && ctx.Err() == nil {
+				s.log.Warn("ML jobs", "kind", job, "error", err)
+			}
+		}
+		if ok {
+			continue
+		}
+		select {
+		case <-ctx.Done():
+		case <-wake:
+		case <-time.After(15 * time.Second):
+		}
+	}
+}
+
+// preview is the picture the add-on reads: the 1440 px preview, upright.
+func (s *Service) preview(a *row) ([]byte, error) {
+	b, err := os.ReadFile(s.abs(thumbPath(a.Owner, a.ID, "preview")))
+	if errors.Is(err, os.ErrNotExist) {
+		// made again by the pictures' job; this one is tried again later
+		_, _ = s.w.Exec(`UPDATE native_assets SET thumb_at='' WHERE id=?`, a.ID)
+		_ = s.enqueue(context.Background(), jobThumbnail, a.ID)
+		return nil, fmt.Errorf("the preview isn't made yet")
+	}
+	return b, err
+}
+
+func (s *Service) doML(ctx context.Context, job string, a *row) error {
+	c, model, ok := s.mlReady(ctx, job)
+	if !ok {
+		return mlclient.ErrUnavailable
+	}
+	if a.LiveOf.Valid || (job == jobOCR && a.Kind != "image") {
+		return s.mlDone(ctx, a.ID, job, model)
+	}
+	img, err := s.preview(a)
+	if err != nil {
+		return err
+	}
+	switch job {
+	case jobEmbed:
+		vec, m, err := c.EmbedImage(ctx, img)
+		if err != nil {
+			return err
+		}
+		if len(vec) == 0 {
+			return fmt.Errorf("the ML add-on gave no vector")
+		}
+		if _, err := s.w.ExecContext(ctx, `INSERT INTO native_embeddings(asset_id, model, vec) VALUES(?,?,?)
+			ON CONFLICT(asset_id) DO UPDATE SET model=excluded.model, vec=excluded.vec`, a.ID, m, packVec(vec)); err != nil {
+			return err
+		}
+		s.vec.put(m, a.ID, vec)
+		return s.mlDone(ctx, a.ID, job, m)
+	case jobOCR:
+		r, err := c.OCR(ctx, img)
+		if err != nil {
+			return err
+		}
+		if _, err := s.w.ExecContext(ctx, `DELETE FROM native_ocr WHERE asset_id=?`, a.ID); err != nil {
+			return err
+		}
+		if t := strings.TrimSpace(r.Text); t != "" {
+			if _, err := s.w.ExecContext(ctx, `INSERT INTO native_ocr(asset_id, text) VALUES(?,?)`, a.ID, t); err != nil {
+				return err
+			}
+		}
+		return s.mlDone(ctx, a.ID, job, r.Model)
+	case jobFaces:
+		return s.doFaces(ctx, c, a, img)
+	}
+	return fmt.Errorf("unknown job %q", job)
+}
+
+func (s *Service) mlDone(ctx context.Context, id, job, model string) error {
+	_, err := s.w.ExecContext(ctx, `INSERT INTO native_ml(asset_id, kind, model, done_at) VALUES(?,?,?,?)
+		ON CONFLICT(asset_id, kind) DO UPDATE SET model=excluded.model, done_at=excluded.done_at`, id, job, model, s.stamp())
+	return err
+}
+
+// MLProgress is how far each feature is through the library.
+type MLProgress struct {
+	Photos int            `json:"photos"` // photos it reads (videos too, but not for text)
+	Done   map[string]int `json:"done"`
+	Queued map[string]int `json:"queued"`
+	Failed map[string]int `json:"failed"`
+	People int            `json:"people"`
+	Faces  int            `json:"faces"`
+}
+
+// MLProgress counts the work done and to do.
+func (s *Service) MLProgress(ctx context.Context) (MLProgress, error) {
+	p := MLProgress{Done: map[string]int{}, Queued: map[string]int{}, Failed: map[string]int{}}
+	if err := s.qr(ctx, `SELECT COUNT(1) FROM native_assets WHERE live_of IS NULL AND trashed_at IS NULL AND status<>'new'`).Scan(&p.Photos); err != nil {
+		return p, err
+	}
+	rows, err := s.r.QueryContext(ctx, `SELECT m.kind, COUNT(1) FROM native_ml m JOIN native_assets a ON a.id=m.asset_id WHERE a.trashed_at IS NULL GROUP BY m.kind`)
+	if err != nil {
+		return p, err
+	}
+	for rows.Next() {
+		var k string
+		var n int
+		if rows.Scan(&k, &n) == nil {
+			p.Done[k] = n
+		}
+	}
+	rows.Close()
+	rows, err = s.r.QueryContext(ctx, `SELECT kind, state, COUNT(1) FROM native_jobs WHERE kind IN ('embed','faces','ocr') GROUP BY kind, state`)
+	if err != nil {
+		return p, err
+	}
+	for rows.Next() {
+		var k, st string
+		var n int
+		if rows.Scan(&k, &st, &n) == nil {
+			if st == "failed" {
+				p.Failed[k] += n
+			} else {
+				p.Queued[k] += n
+			}
+		}
+	}
+	rows.Close()
+	_ = s.qr(ctx, `SELECT COUNT(1) FROM native_people`).Scan(&p.People)
+	_ = s.qr(ctx, `SELECT COUNT(1) FROM native_faces`).Scan(&p.Faces)
+	return p, nil
+}
+
+// mlFeature is how a feature of the add-on stands for the UI: hidden never
+// (the Pocket library has all three), needs the add-on (or switching on), down
+// for now, or working.
+func (s *Service) mlFeature(ctx context.Context, job string) library.Feature {
+	what := map[string]string{jobEmbed: "Smart search", jobFaces: "Finding faces", jobOCR: "Text in photos"}[job]
+	fallback := map[string]string{
+		jobEmbed: "; searching by file name, place, album and people works",
+		jobFaces: "; the people moved in with the library are here",
+		jobOCR:   "",
+	}[job]
+	if !s.MLConfigured() {
+		return library.Feature{Status: core.PhotoFeatureNeedsAddon, Reason: what + " needs the ML add-on" + fallback}
+	}
+	if !s.MLSwitchesNow().on(job) {
+		return library.Feature{Status: core.PhotoFeatureNeedsAddon, Reason: what + " is switched off in Settings → Your photo library" + fallback}
+	}
+	h, err := s.MLHealth(ctx, false)
+	if h == nil {
+		r := what + " is unavailable: the ML add-on isn't answering" + fallback
+		if err == nil {
+			r = what + " is unavailable for now" + fallback
+		}
+		return library.Feature{Status: core.PhotoFeatureUnavailable, Reason: r}
+	}
+	st, ok := h.Features[job]
+	switch {
+	case !ok || st.State == "off":
+		return library.Feature{Status: core.PhotoFeatureNeedsAddon, Reason: what + " isn't switched on in the ML add-on (ML_FEATURES)" + fallback}
+	case st.State == "loading":
+		return library.Feature{Status: core.PhotoFeatureUnavailable, Reason: what + " is starting (the ML add-on is loading its model)" + fallback}
+	case st.State != "ready":
+		return library.Feature{Status: core.PhotoFeatureUnavailable, Reason: what + " is unavailable: the ML add-on couldn't load its model" + fallback}
+	}
+	return library.Feature{Status: core.PhotoFeatureOK}
+}
+
+// ---- vectors ----
+
+func packVec(v []float32) []byte {
+	b := make([]byte, 4*len(v))
+	for i, f := range v {
+		binary.LittleEndian.PutUint32(b[4*i:], math.Float32bits(f))
+	}
+	return b
+}
+
+func unpackVec(b []byte) []float32 {
+	v := make([]float32, len(b)/4)
+	for i := range v {
+		v[i] = math.Float32frombits(binary.LittleEndian.Uint32(b[4*i:]))
+	}
+	return v
+}
+
+func unitVec(v []float32) []float32 {
+	var n float64
+	for _, f := range v {
+		n += float64(f) * float64(f)
+	}
+	if n == 0 {
+		return v
+	}
+	inv := float32(1 / math.Sqrt(n))
+	out := make([]float32, len(v))
+	for i, f := range v {
+		out[i] = f * inv
+	}
+	return out
+}
+
+func dot(a, b []float32) float32 {
+	var s float32
+	for i := range min(len(a), len(b)) {
+		s += a[i] * b[i]
+	}
+	return s
+}
+
+// vecIndex is every photo's smart-search vector in memory, as int8 with a
+// scale each (about 9 MB for 18,000 photos at 512 numbers), searched by a
+// plain loop: no vector extension, no CGO.
+type vecIndex struct {
+	mu     sync.RWMutex
+	model  string
+	loaded bool
+	dim    int
+	ids    []string
+	pos    map[string]int
+	q      []int8
+	scale  []float32
+}
+
+func (x *vecIndex) reset() {
+	x.mu.Lock()
+	x.loaded, x.model, x.ids, x.pos, x.q, x.scale, x.dim = false, "", nil, nil, nil, nil, 0
+	x.mu.Unlock()
+}
+
+func quantize(v []float32, into []int8) float32 {
+	var m float32
+	for _, f := range v {
+		m = max(m, float32(math.Abs(float64(f))))
+	}
+	if m == 0 {
+		return 0
+	}
+	for i, f := range v {
+		into[i] = int8(math.Round(float64(f / m * 127)))
+	}
+	return m / 127
+}
+
+// putLocked adds or replaces a photo's vector (x.mu held).
+func (x *vecIndex) putLocked(id string, v []float32) {
+	if x.dim == 0 {
+		x.dim = len(v)
+	}
+	if len(v) != x.dim {
+		return
+	}
+	if x.pos == nil {
+		x.pos = map[string]int{}
+	}
+	i, ok := x.pos[id]
+	if !ok {
+		i = len(x.ids)
+		x.pos[id] = i
+		x.ids = append(x.ids, id)
+		x.q = append(x.q, make([]int8, x.dim)...)
+		x.scale = append(x.scale, 0)
+	}
+	x.scale[i] = quantize(v, x.q[i*x.dim:(i+1)*x.dim])
+}
+
+func (x *vecIndex) put(model, id string, v []float32) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if !x.loaded || x.model != model {
+		return // read whole from the catalog at the next search
+	}
+	x.putLocked(id, v)
+}
+
+// load reads the vectors of a model from the catalog (once).
+func (s *Service) vecLoad(ctx context.Context, model string) error {
+	x := &s.vec
+	x.mu.RLock()
+	ok := x.loaded && x.model == model
+	x.mu.RUnlock()
+	if ok {
+		return nil
+	}
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	if x.loaded && x.model == model {
+		return nil
+	}
+	x.model, x.dim, x.ids, x.pos, x.q, x.scale = model, 0, nil, map[string]int{}, nil, nil
+	rows, err := s.r.QueryContext(ctx, `SELECT asset_id, vec FROM native_embeddings WHERE model=?`, model)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var id string
+		var b []byte
+		if err := rows.Scan(&id, &b); err != nil {
+			return err
+		}
+		x.putLocked(id, unpackVec(b))
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	x.loaded = true
+	return nil
+}
+
+type scored struct {
+	id    string
+	score float32
+}
+
+// nearest are the n photos whose vectors are closest to v, closest first.
+func (x *vecIndex) nearest(v []float32, n int) []scored {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	if len(v) != x.dim || len(x.ids) == 0 {
+		return nil
+	}
+	out := make([]scored, 0, len(x.ids))
+	for i, id := range x.ids {
+		q := x.q[i*x.dim : (i+1)*x.dim]
+		var s float32
+		for j, f := range v {
+			s += float32(q[j]) * f
+		}
+		out = append(out, scored{id, s * x.scale[i]})
+	}
+	sort.Slice(out, func(i, j int) bool { return out[i].score > out[j].score })
+	return out[:min(n, len(out))]
+}
+
+// textVecs keeps the vectors of the last searches (a page of results asks again).
+type textVecs struct {
+	mu   sync.Mutex
+	m    map[string][]float32
+	keys []string
+}
+
+func (t *textVecs) get(k string) []float32 {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	return t.m[k]
+}
+
+func (t *textVecs) put(k string, v []float32) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	if t.m == nil {
+		t.m = map[string][]float32{}
+	}
+	if _, ok := t.m[k]; !ok {
+		t.keys = append(t.keys, k)
+		if len(t.keys) > 64 {
+			delete(t.m, t.keys[0])
+			t.keys = t.keys[1:]
+		}
+	}
+	t.m[k] = v
+}
+
+// smartCandidates are the photos of the install that look most like the
+// words, closest first; false when smart search can't be used now (off, the
+// add-on away): the caller searches the metadata instead.
+func (s *Service) smartCandidates(ctx context.Context, text string, n int) ([]scored, bool) {
+	c, model, ok := s.mlReady(ctx, jobEmbed)
+	if !ok {
+		return nil, false
+	}
+	key := model + "\x00" + strings.ToLower(strings.TrimSpace(text))
+	v := s.texts.get(key)
+	if v == nil {
+		tctx, cancel := context.WithTimeout(ctx, 20*time.Second)
+		vec, _, err := c.EmbedText(tctx, text)
+		cancel()
+		if err != nil {
+			if errors.Is(err, mlclient.ErrUnavailable) {
+				s.markMLDown(err)
+			}
+			s.log.Warn("smart search: falling back to the metadata search", "error", err)
+			return nil, false
+		}
+		v = unitVec(vec)
+		s.texts.put(key, v)
+	}
+	if err := s.vecLoad(ctx, model); err != nil {
+		s.log.Warn("smart search: vectors", "error", err)
+		return nil, false
+	}
+	return s.vec.nearest(v, n), true
+}

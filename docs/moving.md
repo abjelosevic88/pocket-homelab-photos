@@ -11,7 +11,7 @@ Moving between two Immich servers is not a library move (connect the other Immic
 | --- | --- | --- | --- |
 | Containers | none besides Photos | four more (server, ML, Postgres, Redis), ~2–4 GB memory | none here |
 | Phone backup | Pocket Photos app, or any WebDAV app (PhotoSync, FolderSync) | Immich's phone app, or WebDAV | Immich's phone app, or WebDAV |
-| Faces, smart search, text in photos | names and boxes carried over; new ones with the ML add-on (later) | Immich's machine learning | Immich's machine learning |
+| Faces, smart search, text in photos | names and boxes carried over; the ML add-on reads them again and finds new ones ([ml.md](ml.md)) | Immich's machine learning | Immich's machine learning |
 | Shared links | not yet | yes | yes |
 | Backups | Pocket Backups takes the whole library at one point | Photos folder + Immich's database | you back that Immich up |
 | Upgrades | with Pocket Photos | Immich pinned and tested with each release | any version; tested range shown |

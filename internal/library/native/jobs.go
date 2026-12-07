@@ -19,6 +19,7 @@ import (
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/cloud"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/geonames"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/mlclient"
 )
 
 // The kinds of jobs.
@@ -62,6 +63,11 @@ func (s *Service) Start(ctx context.Context) {
 			go s.worker(ctx, kind)
 		}
 	}
+	// the ML add-on's work: one photo at a time per feature (the add-on is the limit)
+	for _, kind := range mlJobs {
+		go s.mlWorker(ctx, kind)
+	}
+	go s.mlWatch(ctx)
 	go s.upkeep(ctx)
 	s.log.Info("Pocket library", "dir", s.dir, "workers", fmt.Sprintf("metadata %d, pictures %d, video %d", s.work.Metadata, s.work.Thumbnail, s.work.Video),
 		"vipsthumbnail", s.tools.vips != "", "exiftool", s.tools.exiftool != "", "ffmpeg", s.tools.ffmpeg != "")
@@ -96,7 +102,12 @@ func (s *Service) upkeep(ctx context.Context) {
 func (s *Service) RunPending(ctx context.Context) error {
 	for {
 		did := false
-		for _, kind := range []string{jobMetadata, jobThumbnail, jobVideo} {
+		for _, kind := range []string{jobMetadata, jobThumbnail, jobVideo, jobEmbed, jobFaces, jobOCR} {
+			if contains(mlJobs, kind) {
+				if _, _, ok := s.mlReady(ctx, kind); !ok {
+					continue
+				}
+			}
 			for {
 				ok, err := s.runOne(ctx, kind)
 				if err != nil {
@@ -156,6 +167,12 @@ func (s *Service) runOne(ctx context.Context, kind string) (bool, error) {
 		return false, ctx.Err()
 	}
 	bg := context.WithoutCancel(ctx)
+	if errors.Is(jerr, mlclient.ErrUnavailable) {
+		// the ML add-on went away: the job waits for it, not counted as a try
+		s.markMLDown(jerr)
+		_, err = s.w.ExecContext(bg, `UPDATE native_jobs SET state='queued', attempts=attempts-1, updated_at=? WHERE id=?`, s.stamp(), id)
+		return false, err
+	}
 	if jerr == nil {
 		_, err = s.w.ExecContext(bg, `DELETE FROM native_jobs WHERE id=?`, id)
 		return true, err
@@ -202,6 +219,8 @@ func (s *Service) do(ctx context.Context, kind, id string) error {
 		return s.doThumbnail(ctx, a)
 	case jobVideo:
 		return s.doVideo(ctx, a)
+	case jobEmbed, jobFaces, jobOCR:
+		return s.doML(ctx, kind, a)
 	}
 	return fmt.Errorf("unknown job %q", kind)
 }
@@ -712,8 +731,11 @@ func (s *Service) doThumbnail(ctx context.Context, a *row) error {
 		return err
 	}
 	hash := thumbhashOf(thumb)
-	_, err = s.w.ExecContext(ctx, `UPDATE native_assets SET thumbhash=?, thumb_at=? WHERE id=?`, hash, s.stamp(), a.ID)
-	return err
+	if _, err = s.w.ExecContext(ctx, `UPDATE native_assets SET thumbhash=?, thumb_at=? WHERE id=?`, hash, s.stamp(), a.ID); err != nil {
+		return err
+	}
+	s.queueML(ctx, a)
+	return nil
 }
 
 func (s *Service) doVideo(ctx context.Context, a *row) error {

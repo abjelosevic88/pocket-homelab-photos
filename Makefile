@@ -3,7 +3,7 @@ IMAGE   ?= ghcr.io/abjelosevic88/pocket-homelab-photos
 LDFLAGS  = -s -w -X main.version=$(VERSION)
 IMMICH_URL ?= http://localhost:2283
 
-.PHONY: all web build run dev test test-native e2e lint docker docker-multiarch backup clean help
+.PHONY: all web build run dev test test-native test-ml ml-image e2e lint docker docker-multiarch backup clean help
 
 all: web build
 
@@ -27,6 +27,16 @@ test:                      ## run Go tests and type-check the UI
 test-native:               ## the Pocket library's tests with libvips, exiftool and ffmpeg (as in the image)
 	docker run --rm -v $(CURDIR):/src -v $(HOME)/go/pkg/mod:/go/pkg/mod -w /src golang:1.26-alpine sh -c \
 	  'apk add -q --no-cache vips-tools vips-heif exiftool libraw-tools ffmpeg x265 >/dev/null && mkdir -p web/dist && go test -count=1 ./internal/library/native/ ./internal/geonames/ ./internal/server/ -run "Native|Picture|Live|Inbox|Watch|Backup|Upload|Cut|Same|Trash|Suite|Lookup" -v 2>&1 | grep -E "^(\s*---|ok|FAIL|PASS|\s+\w+\.go:)"'
+
+ml-image:                  ## build the ML add-on's image (ml/, the "ml" compose profile)
+	docker build -t $(IMAGE)-ml:latest ml
+
+# The ML add-on on real photos (docs/ml.md): PPML_URL = a running add-on, PPML_SET = a faces.tsv
+# exported from an Immich library (asset, preview path, person, x1, y1, x2, y2), PPML_ROOT = Immich's /data.
+test-ml:                   ## new faces land on the people moved in (needs PPML_URL, PPML_SET, PPML_ROOT)
+	docker run --rm --network host -v $(CURDIR):/src -v $(HOME)/go/pkg/mod:/go/pkg/mod -v $(dir $(abspath $(PPML_SET))):/set:ro -v $(PPML_ROOT):/photos:ro -w /src \
+	  -e PPML_URL=$(PPML_URL) -e PPML_SET=/set/$(notdir $(PPML_SET)) -e PPML_ROOT=/photos golang:1.26-alpine sh -c \
+	  'apk add -q --no-cache vips-tools vips-heif exiftool >/dev/null && mkdir -p web/dist && go test -tags mlreal -count=1 -timeout 30m ./internal/library/native/ -run TestRealFaces -v 2>&1 | grep -v "^=== "'
 
 e2e:                       ## browser suite + README screenshots against the fixture library (see docs/screenshots)
 	@(cd web && npm run preview -- --host 127.0.0.1 --port 18194 > /dev/null 2>&1 &) && sleep 2 && node scripts/e2e.mjs

@@ -373,23 +373,65 @@ func (l *Lib) ImportFaces(ctx context.Context, assetID string, faces []library.E
 		return err
 	}
 	defer tx.Rollback()
+	// a face moved in again keeps the vector the ML add-on read from it
+	type kept struct {
+		vec   []byte
+		model string
+	}
+	old := map[string]kept{}
+	key := func(person any, x1, y1, x2, y2 float64) string {
+		return fmt.Sprintf("%v|%.5f|%.5f|%.5f|%.5f", person, x1, y1, x2, y2)
+	}
+	if rows, err := tx.QueryContext(ctx, `SELECT person_id, x1, y1, x2, y2, embedding, model FROM native_faces WHERE asset_id=? AND source='immich' AND embedding IS NOT NULL`, aid); err == nil {
+		for rows.Next() {
+			var p sql.NullString
+			var x1, y1, x2, y2 float64
+			var k kept
+			if rows.Scan(&p, &x1, &y1, &x2, &y2, &k.vec, &k.model) == nil {
+				var person any
+				if p.Valid {
+					person = p.String
+				}
+				old[key(person, x1, y1, x2, y2)] = k
+			}
+		}
+		rows.Close()
+	}
 	if _, err := tx.ExecContext(ctx, `DELETE FROM native_faces WHERE asset_id=? AND source='immich'`, aid); err != nil {
 		return err
 	}
 	now := l.s.stamp()
+	unread := false
 	for _, f := range faces {
 		var person any
 		var ok int
 		if f.PersonID != "" && tx.QueryRowContext(ctx, `SELECT 1 FROM native_people WHERE id=? AND owner_id=?`, f.PersonID, l.u.ID).Scan(&ok) == nil {
 			person = f.PersonID
 		}
-		if _, err := tx.ExecContext(ctx, `INSERT INTO native_faces(id, asset_id, person_id, x1, y1, x2, y2, source, created_at)
-			SELECT ?, id, ?, ?, ?, ?, ?, 'immich', ? FROM native_assets WHERE id=? AND owner_id=?`,
-			NewID(), person, clamp01(f.X1), clamp01(f.Y1), clamp01(f.X2), clamp01(f.Y2), now, aid, l.u.ID); err != nil {
+		x1, y1, x2, y2 := clamp01(f.X1), clamp01(f.Y1), clamp01(f.X2), clamp01(f.Y2)
+		k, had := old[key(person, x1, y1, x2, y2)]
+		unread = unread || !had
+		var vec any
+		if had {
+			vec = k.vec
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO native_faces(id, asset_id, person_id, x1, y1, x2, y2, source, embedding, model, created_at)
+			SELECT ?, id, ?, ?, ?, ?, ?, 'immich', ?, ?, ? FROM native_assets WHERE id=? AND owner_id=?`,
+			NewID(), person, x1, y1, x2, y2, vec, k.model, now, aid, l.u.ID); err != nil {
 			return err
 		}
 	}
-	return tx.Commit()
+	if unread {
+		// the ML add-on reads these boxes (a reference for each person) the next time it is about
+		if _, err := tx.ExecContext(ctx, `DELETE FROM native_ml WHERE asset_id=? AND kind='faces'`, aid); err != nil {
+			return err
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return err
+	}
+	l.s.facesChanged(l.u.ID)
+	return nil
 }
 
 func clamp01(v float64) float64 { return max(0, min(1, v)) }

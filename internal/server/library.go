@@ -160,6 +160,7 @@ func (s *Server) openNative(ctx context.Context) error {
 	}
 	ctx, stop := context.WithCancel(ctx)
 	s.native, s.nativeStop = svc, stop
+	s.connectML(svc)
 	svc.Start(ctx)
 	go func() {
 		<-ctx.Done()

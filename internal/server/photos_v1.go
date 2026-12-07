@@ -7,6 +7,7 @@ import (
 	"mime"
 	"net/http"
 	"path/filepath"
+	"regexp"
 	"strconv"
 	"strings"
 	"time"
@@ -63,6 +64,7 @@ func (s *Server) photosRoutes(r chi.Router) {
 	r.Get("/photos/people", s.handleLibPeople)
 	r.Get("/photos/people/{id}", s.handleLibPerson)
 	r.Patch("/photos/people/{id}", s.handleLibRenamePerson)
+	r.Post("/photos/people/{id}/merge", s.handleLibMergePeople)
 	r.Get("/photos/people/{id}/thumbnail", s.handleLibPersonThumb)
 
 	r.Get("/photos/shared-links", s.handleLibLinks)
@@ -761,18 +763,63 @@ func (s *Server) handleLibRenamePerson(w http.ResponseWriter, r *http.Request) {
 	if id == "" {
 		return
 	}
-	var in struct {
-		Name string `json:"name"`
-	}
-	if err := decode(r, &in); err != nil || len(in.Name) > 200 {
-		writeErr(w, 400, "invalid name")
+	// {"name"}, {"hidden"}, {"birth_date"} or more at once
+	var in library.PersonPatch
+	if err := decode(r, &in); err != nil || (in.Name != nil && len(*in.Name) > 200) || (in.BirthDate != nil && *in.BirthDate != "" && !dateRe.MatchString(*in.BirthDate)) {
+		writeErr(w, 400, "invalid person")
 		return
 	}
 	l := s.lib(w, r)
 	if l == nil {
 		return
 	}
-	v, err := l.RenamePerson(r.Context(), id, strings.TrimSpace(in.Name))
+	var v *library.Person
+	var err error
+	if in.Hidden == nil && in.BirthDate == nil && in.Name != nil {
+		v, err = l.RenamePerson(r.Context(), id, strings.TrimSpace(*in.Name))
+	} else if pe, ok := l.(library.PeopleEditor); ok {
+		v, err = pe.UpdatePerson(r.Context(), id, in)
+	} else {
+		err = library.ErrNotSupported
+	}
+	if err != nil {
+		s.libFail(w, r, err)
+		return
+	}
+	writeJSON(w, 200, v)
+}
+
+var dateRe = regexp.MustCompile(`^\d{4}-\d{2}-\d{2}$`)
+
+// handleLibMergePeople: {"ids": [...]} are the same person as {id}: their faces go to {id}.
+func (s *Server) handleLibMergePeople(w http.ResponseWriter, r *http.Request) {
+	id := idOf(w, r)
+	if id == "" {
+		return
+	}
+	var in struct {
+		IDs []string `json:"ids"`
+	}
+	if err := decode(r, &in); err != nil || len(in.IDs) == 0 || len(in.IDs) > 200 {
+		writeErr(w, 400, "ids: the people to merge into this one")
+		return
+	}
+	for _, x := range in.IDs {
+		if !assetIDRe.MatchString(x) {
+			writeErr(w, 400, "invalid id")
+			return
+		}
+	}
+	l := s.lib(w, r)
+	if l == nil {
+		return
+	}
+	pe, ok := l.(library.PeopleEditor)
+	if !ok {
+		s.libFail(w, r, library.ErrNotSupported)
+		return
+	}
+	v, err := pe.MergePeople(r.Context(), id, in.IDs)
 	if err != nil {
 		s.libFail(w, r, err)
 		return

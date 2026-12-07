@@ -16,6 +16,7 @@ All configuration comes from environment variables. Credentials never belong in 
 | `MOVE_KEEP_DAYS` | `30` | After a move, how long the old library is kept read-only and a move back is offered. |
 | `IMMICH_ORIGINALS` | empty | `CONTAINER_PATH=LOCAL_PATH`: where Immich keeps originals and where this container sees them (e.g. `/data=/immich-photos`). A move from Immich reads them from disk; hard links when inside one mount with `LIBRARY_DIR`. |
 | `LIBRARY_DIR` | `DATA_DIR/library` | Native only: where originals (`originals/<user>/YYYY/MM/`), thumbnails and encoded videos (`derived/`) are kept |
+| `ML_URL`, `ML_TOKEN` | with `COMPOSE_PROFILES=ml`: `http://pocket-photos-ml:3003`; else empty | Native only: the ML add-on for smart search, faces and text in photos, and its token ([ml.md](ml.md)). Its parts are switched on in Settings → Your photo library |
 | `NATIVE_METADATA_WORKERS`, `NATIVE_THUMBNAIL_WORKERS`, `NATIVE_VIDEO_WORKERS` | from the memory limit | Native only: how many of each job run at once. Unset = sized from the container's memory limit (below 1 GB: one each) |
 | `NATIVE_VIDEO_ACCEL` | empty | Native only: `qsv` or `vaapi` for hardware video encoding (needs `/dev/dri`); empty = software (libx264) |
 | `NATIVE_VIDEO_HEIGHT` | `720` | Native only: the height videos that browsers can't play are encoded to |

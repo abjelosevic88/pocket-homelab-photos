@@ -184,7 +184,7 @@ func (s *Service) Counts(ctx context.Context) (Counts, error) {
 	if err != nil {
 		return c, err
 	}
-	err = s.r.QueryRowContext(ctx, `SELECT COUNT(1), COALESCE(SUM(state='failed'),0) FROM native_jobs`).Scan(&c.Jobs, &c.FailedJobs)
+	err = s.r.QueryRowContext(ctx, `SELECT COUNT(1), COALESCE(SUM(state='failed'),0) FROM native_jobs WHERE kind IN ('metadata','thumbnail','video')`).Scan(&c.Jobs, &c.FailedJobs)
 	return c, err
 }
 

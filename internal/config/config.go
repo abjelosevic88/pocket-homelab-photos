@@ -80,6 +80,10 @@ type Config struct {
 	NativeVideoMax   int           // NATIVE_VIDEO_HEIGHT: playable copies at most this tall (720)
 	TrashFor         time.Duration // TRASH_DAYS: how long Recently deleted keeps photos (30)
 
+	// The ML add-on for the Pocket library (docs/ml.md): smart search, faces, text in photos.
+	MLURL   string // ML_URL: the add-on's address (default with the "ml" compose profile: http://pocket-photos-ml:3003)
+	MLToken string // ML_TOKEN: the add-on's token, when it has one
+
 	// Phone backup, whichever library is behind (docs/phone-backup.md).
 	InboxEnabled bool   // INBOX_ENABLED: the WebDAV inbox at /dav (default on)
 	WatchDir     string // WATCH_DIR: a folder whose sub-folders (one per person's email) are taken in
@@ -191,6 +195,8 @@ func Load() (*Config, error) {
 		NativeVideoAccel: strings.ToLower(env("NATIVE_VIDEO_ACCEL", "")),
 		NativeVideoMax:   envInt("NATIVE_VIDEO_HEIGHT", 720),
 		TrashFor:         time.Duration(envInt("TRASH_DAYS", 30)) * 24 * time.Hour,
+		MLURL:            strings.TrimRight(env("ML_URL", ""), "/"),
+		MLToken:          env("ML_TOKEN", ""),
 
 		InboxEnabled: envBool("INBOX_ENABLED", true),
 		WatchDir:     env("WATCH_DIR", ""),
@@ -215,6 +221,9 @@ func Load() (*Config, error) {
 		return nil, fmt.Errorf("AUTH_MODE must be one of local, proxy, none (got %q)", c.AuthMode)
 	}
 	c.LibraryDriverSet = c.LibraryDriver != ""
+	if c.MLURL == "" && hasProfile(env("COMPOSE_PROFILES", ""), "ml") {
+		c.MLURL = "http://pocket-photos-ml:3003"
+	}
 	if c.LibraryDriver == "" && c.ImmichBundled == "" && c.ImmichURL == "" && hasProfile(env("COMPOSE_PROFILES", ""), "immich") {
 		c.ImmichBundled = "auto" // the compose file's Immich runs: it is the library
 	}

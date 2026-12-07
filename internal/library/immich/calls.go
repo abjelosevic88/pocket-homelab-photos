@@ -757,6 +757,51 @@ func (l *Lib) RenamePerson(ctx context.Context, id, name string) (*library.Perso
 	return &out, nil
 }
 
+var _ library.PeopleEditor = (*Lib)(nil)
+
+// UpdatePerson names, hides or shows a person, or sets their birthday (PUT /people/{id}).
+func (l *Lib) UpdatePerson(ctx context.Context, id string, p library.PersonPatch) (*library.Person, error) {
+	body := map[string]any{}
+	if p.Name != nil {
+		body["name"] = strings.TrimSpace(*p.Name)
+	}
+	if p.Hidden != nil {
+		body["isHidden"] = *p.Hidden
+	}
+	if p.BirthDate != nil {
+		if *p.BirthDate == "" {
+			body["birthDate"] = nil
+		} else {
+			body["birthDate"] = *p.BirthDate
+		}
+	}
+	var out iPerson
+	if err := l.call(ctx, http.MethodPut, "/people/"+url.PathEscape(l.src(library.KindPerson, id)), body, &out, "change the person", true); err != nil {
+		return nil, err
+	}
+	v := l.person(out)
+	return &v, nil
+}
+
+// MergePeople merges people into one (POST /people/{id}/merge).
+func (l *Lib) MergePeople(ctx context.Context, into string, ids []string) (*library.Person, error) {
+	var res []struct {
+		ID      string `json:"id"`
+		Success bool   `json:"success"`
+		Error   string `json:"error"`
+	}
+	if err := l.call(ctx, http.MethodPost, "/people/"+url.PathEscape(l.src(library.KindPerson, into))+"/merge",
+		map[string]any{"ids": l.srcs(library.KindPerson, ids)}, &res, "merge the people", true); err != nil {
+		return nil, err
+	}
+	for _, r := range res {
+		if !r.Success {
+			return nil, library.Errorf(library.ErrInvalid, "Immich couldn't merge a person: "+r.Error)
+		}
+	}
+	return l.Person(ctx, into)
+}
+
 // ---- shared links ----
 
 func (l *Lib) SharedLinks(ctx context.Context) ([]library.SharedLink, error) {

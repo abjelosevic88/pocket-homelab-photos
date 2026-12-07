@@ -1,0 +1,11 @@
+# Pinned. rapidocr-onnxruntime is installed without its own list (it asks for
+# the GUI build of OpenCV); what it needs is here, with the headless build.
+numpy==2.5.5
+onnxruntime==1.32.0
+opencv-python-headless==5.1.0.95
+pillow==13.0.0
+tokenizers==0.23.3
+pyclipper==1.4.0
+PyYAML==6.0.4
+shapely==2.2.0
+six==1.17.0

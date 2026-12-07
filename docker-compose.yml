@@ -14,6 +14,9 @@
 # With your Immich:     IMMICH_URL=http://your-immich:2283 docker compose up -d
 #   starts only the app; everyone connects their own Immich account (API key or
 #   password). An Immich that already has an administrator is never changed.
+# Smart search, faces and text in photos for the Pocket library (the ML add-on, docs/ml.md):
+#   COMPOSE_PROFILES=ml docker compose up -d   (with Immich too: COMPOSE_PROFILES=immich,ml,
+#   though Immich does its own; the add-on is for the Pocket library)
 # LIBRARY_DRIVER (native, immich-bundled, immich-external) says it outright; without it the
 # choice follows the lines above. An install that already has a library keeps the one it has.
 services:
@@ -27,7 +30,8 @@ services:
       TZ: ${TZ:-UTC}
       BASE_URL: ${BASE_URL:-}
       LIBRARY_DRIVER: ${LIBRARY_DRIVER:-}                    # native, immich-bundled or immich-external (see above)
-      COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}                # "immich": the Immich below is the library
+      COMPOSE_PROFILES: ${COMPOSE_PROFILES:-}                # "immich": the Immich below is the library; "ml": the ML add-on below
+      ML_URL: ${ML_URL:-}                                    # the ML add-on somewhere else (with the ml profile: found by itself)
       IMMICH_URL: ${IMMICH_URL:-}                            # your Immich (empty: the one below, with the immich profile)
       # auto: set up a fresh Immich (the one below); leave one that has an administrator alone
       IMMICH_BUNDLED: ${IMMICH_BUNDLED:-}
@@ -58,6 +62,27 @@ services:
       immich-server:
         condition: service_started
         required: false   # only with the immich profile
+
+  # The ML add-on (the "ml" profile): smart search, faces and text in photos for
+  # the Pocket library. It fetches its models once (about 600 MB, pinned by
+  # checksum) into the ml-models volume (or ML_MODEL_DIR, a folder user 1000 can
+  # write) and keeps nothing else: everything it reads is
+  # kept in Pocket Photos' own database. Photos keeps working when it is
+  # stopped; each part can be switched off in Settings → Your photo library.
+  pocket-photos-ml:
+    image: ghcr.io/abjelosevic88/pocket-homelab-photos-ml:latest
+    build: ./ml
+    container_name: pocket-photos-ml
+    profiles: [ml]
+    restart: unless-stopped
+    environment:
+      ML_FEATURES: ${ML_FEATURES:-embed,faces,ocr}   # what it loads (smart search, faces, text)
+      ML_THREADS: ${ML_THREADS:-0}                   # CPU threads per model (0: all)
+    volumes:
+      - ${ML_MODEL_DIR:-ml-models}:/cache
+    mem_limit: ${ML_MEMORY:-2g}
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
 
   # Immich, from its official images (the "immich" profile). Photos and videos are
   # kept in PHOTOS_FOLDER, the database in IMMICH_DB_DIR (local disk, not a network share).
@@ -164,3 +189,6 @@ services:
     volumes:
       - ${IMMICH_DB_DIR:-./immich/postgres}:/var/lib/postgresql/data
     shm_size: 128mb
+
+volumes:
+  ml-models:   # the ML add-on's model files (made again by downloading when lost)

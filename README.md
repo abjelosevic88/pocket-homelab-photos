@@ -96,7 +96,9 @@ the catalog in SQLite, thumbnails and video made by libvips and ffmpeg, Live Pho
 that PhotoSync and similar apps understand ([docs/phone-backup.md](docs/phone-backup.md)), and backups are taken at one
 point in time ([docs/backups.md](docs/backups.md)). Albums can be shared with other people on the same Photos, place
 names come from an offline GeoNames list, and search falls back to names, places, cameras, descriptions, albums and
-people.
+people. Smart search, faces and text in photos come with a small ML add-on of its own (`COMPOSE_PROFILES=ml`, about
+1.5 GB of memory), each part switched on by itself; people moved in from Immich are recognised again in new photos
+([docs/ml.md](docs/ml.md)).
 
 **Switch later, either way.** Settings → Your photo library moves an install from Immich to the Pocket library or
 back: copy while everyone keeps working, read the report, accept what couldn't be carried, switch in a few

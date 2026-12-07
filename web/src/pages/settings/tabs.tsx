@@ -2,14 +2,14 @@ import React, { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, clouds as cloudApi, V1 } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
-import type { CloudAccount, Inbox, LibraryStatus, User } from '../../lib/types'
+import type { CloudAccount, Inbox, LibraryStatus, MLStatus, User } from '../../lib/types'
 import { cloudCounts, cloudKind, cloudStatus } from '../../lib/clouds'
 import { AddCloud } from '../../components/AddCloud'
 import { SOURCES } from '../../lib/nav'
 import { bytes, plural } from '../../lib/photos'
 import { Icon } from '../../components/icons'
 import { LibraryMove } from './move'
-import { Avatar, Confirm, CopyField, Field, Modal, NeedsCore, Segmented, SettingRow, Spinner, errMsg, useToast } from '../../components/ui'
+import { Avatar, Confirm, CopyField, Field, Modal, NeedsCore, Segmented, SettingRow, Spinner, Switch, errMsg, useToast } from '../../components/ui'
 
 export function Section({ title, sub, actions, children }: { title: React.ReactNode; sub?: React.ReactNode; actions?: React.ReactNode; children: React.ReactNode }) {
   return (
@@ -75,7 +75,7 @@ export function LibraryTab() {
   const c = connection
   const quota = c?.user?.quota_bytes || 0
   const admin = user?.role === 'admin'
-  if (c?.driver === 'native') return <div className="stack loose"><PocketLibrary /><PhoneBackup />{admin && <LibraryMove />}</div>
+  if (c?.driver === 'native') return <div className="stack loose"><PocketLibrary /><MLAddon admin={admin} /><PhoneBackup />{admin && <LibraryMove />}</div>
   return (
     <div className="stack loose">
       <Section title="Immich" sub="Originals, albums, faces, search and sharing all live in your Immich account. Photos never keeps copies."
@@ -161,6 +161,62 @@ function PocketLibrary() {
         {st?.free_bytes ? <p className="muted small">{bytes(st.free_bytes)} free on the library's disk{st.dir ? <> (<code>{st.dir}</code>)</> : null}. Workers at once: {st.workers?.metadata} reading, {st.workers?.thumbnail} pictures, {st.workers?.video} video.</p> : null}
         {st?.holds && st.holds.length > 0 && <p className="muted small">A backup is running: photos deleted for good stay on disk until it is done.</p>}
       </div>}
+    </Section>
+  )
+}
+
+const ML_FEATURES = [
+  { key: 'smart_search' as const, job: 'embed', title: 'Smart search', help: 'Find photos by what is in them: “a red car”, “birthday cake”.' },
+  { key: 'faces' as const, job: 'faces', title: 'Faces', help: 'Finds faces in new photos and puts them on the right person; people moved in from Immich are recognised again.' },
+  { key: 'ocr' as const, job: 'ocr', title: 'Text in photos', help: 'Reads signs, receipts and documents, so you can search the words in them.' },
+]
+
+/** The ML add-on: smart search, faces and text in photos, each switched on by itself. */
+function MLAddon({ admin }: { admin: boolean }) {
+  const { toast } = useToast()
+  const [st, setSt] = useState<MLStatus | null>(null)
+  const [busy, setBusy] = useState(false)
+  useEffect(() => {
+    let live = true
+    const load = () => api.get<MLStatus>(`${V1}/library/ml`).then(v => { if (live) setSt(v) }).catch(() => {})
+    load()
+    const t = window.setInterval(load, 10000)
+    return () => { live = false; window.clearInterval(t) }
+  }, [])
+  if (!st) return null
+  const switchTo = async (key: 'smart_search' | 'faces' | 'ocr', on: boolean) => {
+    setBusy(true)
+    try { setSt(await api.put<MLStatus>(`${V1}/library/ml`, { [key]: on })); toast(on ? 'Switched on: your library is read in the background' : 'Switched off') } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
+  }
+  const scan = async () => {
+    setBusy(true)
+    try { const r = await api.post<{ queued: number; status: MLStatus }>(`${V1}/library/ml/scan`, { retry_failed: true }); setSt(r.status); toast(r.queued ? `${plural(r.queued, 'photo')} to read` : 'Nothing is missing') } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
+  }
+  const p = st.progress
+  const failed = p ? Object.values(p.failed).reduce((a, b) => a + b, 0) : 0
+  const dot: 'ok' | 'warn' | 'off' | 'error' = !st.configured ? 'off' : !st.answering ? 'error' : failed ? 'warn' : 'ok'
+  return (
+    <Section title="Smart search, faces and text" sub="The ML add-on reads your photos on this server, nothing leaves it. Each part can be switched on by itself; without it, search finds photos by name, place, album and people."
+      actions={<span className="row small"><StatusDot status={dot} />{!st.configured ? 'Not installed' : st.answering ? 'Answering' : 'Not answering'}</span>}>
+      <div className="stack">
+        {!st.configured && <div className="callout info"><Icon name="info" size={15} /><span>The ML add-on isn't installed. Start it with the <code>ml</code> compose profile (<code>COMPOSE_PROFILES=ml</code>), or set <code>ML_URL</code> to where it runs. It needs about 1.5 GB of memory.</span></div>}
+        {st.configured && !st.answering && <div className="callout warn"><Icon name="alert" size={15} /><span>The ML add-on isn't answering{st.url ? <> at <code>{st.url}</code></> : null}. Browsing works; search uses names, places and people until it is back, and new photos are read then.</span></div>}
+        {ML_FEATURES.map(f => {
+          const a = st.addon?.[f.job as 'embed' | 'faces' | 'ocr']
+          const done = p?.done[f.job] || 0
+          const total = f.key === 'ocr' ? undefined : p?.photos
+          const queued = p?.queued[f.job] || 0
+          const fail = p?.failed[f.job] || 0
+          const on = st.switches[f.key]
+          const note = !st.configured ? '' : !on ? 'Off' : a && a.state !== 'ready' ? (a.state === 'loading' ? 'Starting…' : a.state === 'off' ? 'Not loaded in the add-on (ML_FEATURES)' : `Couldn't load: ${a.error || a.state}`) : queued ? `Reading: ${done.toLocaleString()} done, ${queued.toLocaleString()} to go` : `${done.toLocaleString()}${total ? ` of ${total.toLocaleString()}` : ''} photos read`
+          return (
+            <SettingRow key={f.key} title={f.title} help={<>{f.help}{note && <><br /><span className="muted">{note}{fail ? ` · ${plural(fail, 'photo')} failed` : ''}{f.key === 'faces' && on && p ? ` · ${plural(p.people, 'person', 'people')}` : ''}</span></>}</>}>
+              <Switch checked={on} disabled={!admin || busy || !st.configured} onChange={v => switchTo(f.key, v)} label={f.title} />
+            </SettingRow>
+          )
+        })}
+        {admin && st.configured && <div className="row"><button type="button" className="btn sm" disabled={busy || !st.answering} onClick={scan}><Icon name="refresh" size={14} />Scan for missing{failed ? ' and failed' : ''}</button><span className="muted small">Reads every photo a switched-on part hasn't read yet. It also runs by itself when the add-on comes back.</span></div>}
+      </div>
     </Section>
   )
 }

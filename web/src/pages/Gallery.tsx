@@ -9,6 +9,7 @@ import { type Grouping, plural, thumb } from '../lib/photos'
 import type { Album, Asset, Person, PhotoQuery } from '../lib/types'
 import { AlbumPeopleDialog, AlbumPicker, ShareDialog } from '../components/dialogs'
 import { Icon } from '../components/icons'
+import { MergePeopleDialog } from '../components/MergePeople'
 import { Crumb, usePageTitle } from '../components/Layout'
 import { NeedsLibrary } from '../components/Library'
 import { PhotoTimeline } from '../components/PhotoTimeline'
@@ -80,7 +81,7 @@ function GalleryInner({ view }: { view: GalleryView }) {
   const [selecting, setSelecting] = useState(false)
   const [viewer, setViewer] = useState<number | null>(null)
   const [order, setOrder] = useState<'desc' | 'asc'>('desc')
-  const [dialog, setDialog] = useState<'album' | 'share' | 'share-album' | 'album-people' | 'trash' | 'delete' | 'rename' | 'delete-album' | 'name-person' | null>(null)
+  const [dialog, setDialog] = useState<'album' | 'share' | 'share-album' | 'album-people' | 'trash' | 'delete' | 'rename' | 'delete-album' | 'name-person' | 'merge-people' | null>(null)
   const [busy, setBusy] = useState(false)
   const [person, setPerson] = useState<Person | null>(null)
   // ?photo=<id>: one photo opened from a link (Pocket AI "@photos #…", other apps)
@@ -283,7 +284,15 @@ function GalleryInner({ view }: { view: GalleryView }) {
           { label: 'Delete album…', icon: 'trash', danger: true, onSelect: () => setDialog('delete-album') },
         ]}><Icon name="more" size={18} /></MenuButton>
       </>}
-      {view === 'person' && <button type="button" className="btn" onClick={() => setDialog('name-person')}><Icon name="edit" size={15} />{person?.name ? 'Rename' : 'Add a name'}</button>}
+      {view === 'person' && <>
+        <button type="button" className="btn" onClick={() => setDialog('name-person')}><Icon name="edit" size={15} />{person?.name ? 'Rename' : 'Add a name'}</button>
+        {person && <MenuButton label="Person options" items={[
+          { label: 'Same person as…', icon: 'users', onSelect: () => setDialog('merge-people') },
+          { label: person.hidden ? 'Show in People' : 'Hide from People', icon: person.hidden ? 'eye' : 'eye-off', onSelect: async () => {
+            try { const p = await photos.hidePerson(person.id, !person.hidden); setPerson(p); bump(); toast(p.hidden ? 'Hidden from People' : 'Shown in People') } catch (e) { toast(errMsg(e), 'err') }
+          } },
+        ]}><Icon name="more" size={18} /></MenuButton>}
+      </>}
     </>
   )
 
@@ -371,6 +380,7 @@ function GalleryInner({ view }: { view: GalleryView }) {
       {dialog === 'delete-album' && <Confirm title={`Delete “${album?.name || 'this album'}”?`} message="The album goes away. The photos in it stay in your library." confirmLabel="Delete album" onCancel={() => setDialog(null)} onConfirm={async () => {
         try { await photos.deleteAlbum(id); setDialog(null); bump(); navigate('/albums'); toast('Album deleted') } catch (e) { toast(errMsg(e), 'err') }
       }} />}
+      {dialog === 'merge-people' && person && <MergePeopleDialog person={person} onClose={() => setDialog(null)} onDone={() => { setDialog(null); photos.person(id).then(setPerson).catch(() => {}); bump() }} />}
       {dialog === 'name-person' && <Prompt title={person?.name ? 'Rename' : 'Who is this?'} label="Name" value={person?.name} onClose={() => setDialog(null)} onDone={async name => {
         try { await photos.renamePerson(id, name); setDialog(null); bump(); toast('Saved') } catch (e) { toast(errMsg(e), 'err') }
       }} />}

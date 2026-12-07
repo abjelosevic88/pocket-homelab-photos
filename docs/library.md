@@ -34,7 +34,7 @@ The types and paths are in Pocket Core's SDK, `sdk/photos.go` (copied into `thir
 | `/api/v1/photos/albums…` | List, read, create, rename, delete; `POST/DELETE …/{id}/assets {ids}` → `{done, failed}` |
 | `PUT /api/v1/photos/albums/{id}/members`, `DELETE …/members?email=` | Share an album with another person of this Pocket Photos `{email, role: editor\|viewer}` (or change their role), take them off; a member can leave on their own. Editors add and remove photos, viewers look. The photos stay their owner's: they don't appear in the member's own library. Immich: `albums/{id}/users`, matched by email. |
 | `GET /api/v1/photos/share-people` | The other people of this Pocket Photos (email, name) an album can be shared with |
-| `/api/v1/photos/people…` | People (`?hidden=&page=`), one person, rename, their face picture |
+| `/api/v1/photos/people…` | People (`?hidden=&page=`), one person, their face picture; `PATCH …/{id}` `{"name"}`, `{"hidden"}`, `{"birth_date"}`; `POST …/{id}/merge` `{"ids"}` (their faces go to `{id}`), on both drivers |
 | `/api/v1/photos/shared-links…` | Shared links, with the public URL already filled in |
 
 Errors are JSON `{error, code}`: `404 not_found`, `501 not_supported` (this library hasn't got that), `503 unavailable` (it is down or refused the key), `409 connection_unavailable` (the person has no library yet). Media answers carry `Content-Security-Policy: sandbox`, `nosniff` and `private, no-store`.

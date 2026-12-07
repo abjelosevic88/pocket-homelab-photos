@@ -15,11 +15,11 @@
 | Motion photos | Google/Samsung (`MVIMG_`, `MicroVideoOffset`, a trailing MP4 in a JPEG, an `mpvd` box in a HEIC): the clip is cut out into `derived/` and paired like a Live Photo. |
 | Trash | Photos stay in the trash `TRASH_DAYS` days; emptying it removes the files. |
 | Place names | Offline: the nearest town of at least 1,000 people within 60 km (a big town counts as a few km nearer than a village), its region and country, from GeoNames `cities1000` embedded in the app (`internal/geonames`, ~2.5 MB, rebuilt with `scripts/geonames-build.py`). Nothing is sent anywhere. A place name that came with a moved photo is kept. |
-| Search | Metadata search over an SQLite FTS5 index (migration 0005, kept current by triggers): file name, place, camera, description, the albums a photo is in and the names of the people on it. Every word must match, each as the start of a word, accents ignored ("zurich" finds Zürich). A smart search without the ML add-on is this search. `order: random` picks at random. |
+| Search | Metadata search over an SQLite FTS5 index (migration 0005, kept current by triggers): file name, place, camera, description, the albums a photo is in and the names of the people on it. Every word must match, each as the start of a word, accents ignored ("zurich" finds Zürich). A smart search without the ML add-on (or while it is away) is this search; with it, see [ml.md](ml.md). `order: random` picks at random. |
 | Sharing | An album is shared with other people of the install as editor or viewer (`native_album_members`); members see its photos and originals, the photos stay their owner's. |
 | Moving in | `pocket-photos move -to native -dry-run` copies an Immich library into a Pocket library of its own and checks it: see [moving.md](moving.md). |
 
-Features (`/api/v1/photos/features`): stacks, memories, map, trash and phone backup are `ok`; smart search, faces and text in photos (OCR) `needs_addon`; shared links and reversible viewer edits are `unsupported` for now (Photo Lab's edits work): the UI hides the Share-link buttons and the viewer's edit tools, and the API answers `501 not_supported`.
+Features (`/api/v1/photos/features`): stacks, memories, map, trash and phone backup are `ok`; smart search, faces and text in photos (OCR) come with the ML add-on ([ml.md](ml.md)): `needs_addon` without it or switched off, `unavailable` while it doesn't answer, `ok` otherwise; shared links and reversible viewer edits are `unsupported` for now (Photo Lab's edits work): the UI hides the Share-link buttons and the viewer's edit tools, and the API answers `501 not_supported`.
 
 Settings → Pocket library shows the counts, jobs waiting and failed, and disk use (`GET /api/v1/library/status`).
 

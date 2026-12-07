@@ -1,0 +1,134 @@
+# The ML add-on: smart search, faces and text in photos
+
+The Pocket library (`LIBRARY_DRIVER=native`) does smart search, faces and text in photos (OCR) with a small
+add-on of its own: one container, `ml/`, in the `ml` compose profile. Immich installs don't need it (Immich has
+its own machine learning).
+
+```sh
+COMPOSE_PROFILES=ml docker compose up -d      # the app and the add-on
+```
+
+With the `ml` profile Photos finds the add-on by itself (`http://pocket-photos-ml:3003`); elsewhere set `ML_URL`
+(and `ML_TOKEN` when the add-on was started with one). The first start fetches the models, about 600 MB, into the
+`ml-models` volume; after that it runs offline. Plan for about 1.5 GB of memory (`ML_MEMORY`, default limit 2 GB).
+
+Each part is switched on by itself, twice over:
+
+- in **Settings → Your photo library → Smart search, faces and text** (admins), for the whole install;
+- in the add-on with `ML_FEATURES` (`embed,faces,ocr` by default): leave one out and it is never loaded.
+
+Photos keeps working without the add-on. Browsing never calls it; search falls back to the metadata search
+(file names, places, albums, camera, description, people's names) when smart search is off or the add-on is
+away, and the work it does waits for it.
+
+## What runs
+
+| Part | Model | Licence | Size |
+|---|---|---|---|
+| Smart search (`/embed`) | CLIP ViT-B/32 (OpenAI), the ONNX export by Xenova | MIT | 600 MB, 512 numbers per photo |
+| Faces (`/faces`) | YuNet (finds faces) and SFace (tells them apart), OpenCV model zoo | MIT, Apache-2.0 | 37 MB, 128 numbers per face |
+| Text in photos (`/ocr`) | PP-OCRv3 through RapidOCR (Latin letters without č/ć/š/ž/đ come out without the marks) | Apache-2.0 | in the image |
+
+The models are fetched at pinned revisions and checked against their SHA-256 (`ml/server.py`); a different
+model gets a different name, and Photos then reads the library again with it.
+
+The add-on reads the 1440 px preview Photos already made of every photo and video (upright, so face boxes are
+fractions of the upright picture) and keeps nothing. Everything it answers is kept in Photos' SQLite
+(migration 0007): `native_embeddings` (a vector per photo), `native_faces` (vector, model, score per face),
+`native_ocr` (FTS5) and `native_ml` (what was read, with which model). A backup that leaves these out loses only
+time: the catch-up reads the library again.
+
+## Smart search
+
+`POST /api/v1/photos/search` with `match: "smart"`: the words become a vector (`/embed` with text, the last 64
+kept), compared with every photo's vector held in memory as int8 with a scale each (about 9 MB for 18,000
+photos), by a plain loop: no vector extension, no CGO. The 1,000 closest photos of the install are then
+filtered by the query's other filters and the person's access in SQLite and paged closest first. When smart
+search can't be used the same request is the metadata search.
+
+## Faces
+
+A photo's faces job does two things:
+
+1. **The people moved in.** A library moved in from Immich brings each person's name and face boxes, but not
+   Immich's face vectors (another model). The add-on reads every moved box again (it finds the face in the
+   area around the box to align it by the eyes, nose and mouth; else it reads the box as it is). That gives
+   every person moved in a reference in this library's own model. The catch-up queues photos with moved faces
+   first.
+2. **New faces.** Every face the add-on finds that isn't over a known box (IoU ≥ 0.4) goes to the person whose
+   faces it is closest to, when the closest is at least **0.45** (cosine). Otherwise it waits with the other
+   unknown faces; when three or more are alike (0.45) they become a new, unnamed person. While moved faces
+   still wait to be read, new faces wait too (`pending`), so they land on the people moved in rather than on
+   new people of their own.
+
+People can be named, hidden (`PATCH /api/v1/photos/people/{id}` `{"name"}`, `{"hidden"}`, `{"birth_date"}`)
+and merged (`POST /api/v1/photos/people/{id}/merge` `{"ids": [...]}`: their faces go to `{id}`, which takes a
+name from them when it has none). Both drivers do this: on Immich it is `PUT /people/{id}` and
+`POST /people/{id}/merge`. A person's face picture is cut from the preview (the face chosen, else the biggest).
+
+### How the 0.45 was chosen
+
+On the owner's library (2026-12-07): 866 faces of 16 people Immich had grouped (4 named), each read by the
+add-on from Immich's own boxes. Same person: median 0.51; different named people: median 0.12, 99th percentile
+0.30, highest 0.46.
+
+| Rule (closest face) | Named people's held-out faces | Others pulled onto a named person |
+|---|---|---|
+| ≥ 0.40 | 58 right, 0 wrong, 3 left on nobody | 50 of 663 |
+| **≥ 0.45** | **57 right, 0 wrong, 4 on nobody** | **3 of 663** |
+| ≥ 0.50 | 55 right, 0 wrong, 6 on nobody | 0 of 663 |
+
+With all 16 as references, 0.45 put 243 of 261 held-out faces on the right person, 1 on a wrong one.
+
+### The test batch (`make test-ml`)
+
+`TestRealFacesLandOnMovedPeople` (build tag `mlreal`) builds a library from real photos: two thirds come
+"moved in" with their Immich face boxes and people, one third is uploaded fresh without faces. With the real
+add-on it checks that every face of a named person in the test batch lands on that person or on nobody, never
+on someone else. The owner's run (109 photos, 34 in the test batch, 29 people, 2026-12-07): **40 right, 0
+wrong**, 1 on nobody, 2 the add-on didn't find; pictures and ML in 1m19s on the home server's CPU.
+
+```sh
+make test-ml PPML_URL=http://127.0.0.1:3003 PPML_SET=faces.tsv PPML_ROOT=/path/to/immich/upload
+```
+
+`faces.tsv` comes from Immich's database, read-only: `scripts/ml-faces-set.sh immich_postgres 30 > faces.tsv`
+(asset, preview path, person name or `#group`, box as fractions; `PPML_ROOT` is where Immich's `/data` is on
+this machine).
+
+## Text in photos
+
+Images only. The text is kept in an FTS5 table; `match: "ocr"` searches it (every word as a prefix, accents
+ignored).
+
+## Catch-up ("scan missing")
+
+A photo's ML work is queued when its pictures are made. The catch-up queues every photo a switched-on part
+hasn't read with its current model: at start, every minute while the add-on answers (so after an outage, a
+feature switched on late, a library just moved in, or a new model), and from **Scan for missing** in Settings.
+Failed photos (5 tries) are tried again once a day and by **Scan for missing and failed**.
+
+## When the add-on is away
+
+| | Off / not installed | Down for now |
+|---|---|---|
+| Features (`/api/v1/photos/features`) | `needs_addon`, with the reason | `unavailable` ("temporarily unavailable") |
+| Search | metadata search | metadata search |
+| Browsing, albums, People, person pages, face pictures | work | work |
+| ML jobs | not queued | wait (not counted as tries), run when it is back |
+
+Tested on a native install with no Immich: the add-on stopped while the app ran, features went
+`unavailable`, a smart search for a person's name answered from the metadata search, timeline, People and face
+pictures answered, a photo uploaded meanwhile waited (queued, nothing failed) and was read within a minute of
+the add-on starting again.
+
+## Settings
+
+| Variable | Default | |
+|---|---|---|
+| `ML_URL` | with the `ml` profile `http://pocket-photos-ml:3003`, else none | the add-on |
+| `ML_TOKEN` | – | sent as `Bearer`, when the add-on has `ML_TOKEN` |
+| `ML_FEATURES` (add-on) | `embed,faces,ocr` | what it loads |
+| `ML_THREADS` (add-on) | 0 (onnxruntime chooses) | CPU threads per model |
+| `ML_MEMORY` (compose) | `2g` | the add-on's memory limit |
+| `ML_MODEL_DIR` (compose) | the `ml-models` volume | where the models are kept (a folder user 1000 can write) |
