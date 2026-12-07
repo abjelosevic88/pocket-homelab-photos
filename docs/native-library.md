@@ -6,7 +6,7 @@
 
 | | |
 | --- | --- |
-| Storage | `LIBRARY_DIR/originals/<user>/YYYY/MM/<name>`, the file exactly as it came (never re-encoded). Thumbnails, previews and encoded videos in `LIBRARY_DIR/derived/`; they can always be made again. |
+| Storage | `LIBRARY_DIR/originals/<user>/YYYY/MM/<name>`, the file exactly as it came (never re-encoded), with its sidecars (`.aae`, `.xmp`) beside it under the same name. Thumbnails, previews and encoded videos in `LIBRARY_DIR/derived/`; they can always be made again. |
 | Catalog | Tables `native_assets`, `native_search` (FTS5, migration 0005), `native_albums`, `native_album_members`, `native_album_assets`, `native_stacks`, `native_people`, `native_faces`, `native_edits`, `native_jobs` (migration 0004), plus the ID map `library_ids`. One writer connection and a read-only pool of four. |
 | Uploads | Written to a temporary file while its SHA-1 is worked out, flushed to disk, then placed and recorded in one transaction. A cut-off upload leaves nothing. The same file twice (per person) is one photo: the second upload answers `duplicate` with the first one's ID. An upload that carries a published Pocket ID keeps it (an alias). |
 | Jobs | Metadata (exiftool), thumbnails (libvips: 250 px WebP, 1440 px JPEG preview, full size on demand), video (ffprobe; ffmpeg to H.264 720p when a browser can't play it). Each job is retried up to five times with a pause; jobs left running by a restart start again; every hour a catch-up remakes anything missing. Workers are sized from the memory limit. |

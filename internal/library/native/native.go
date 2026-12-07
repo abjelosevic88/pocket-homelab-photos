@@ -7,6 +7,7 @@
 // On disk, under LIBRARY_DIR:
 //
 //	originals/<user>/YYYY/MM/<name>   the files as they came, never changed after they are written
+//	                                  (sidecars beside them: <name stem>.AAE, .xmp; sidecars.go)
 //	derived/<user>/<id>-motion.mp4    a motion photo's video, cut out of its picture's original
 //	thumbs/<user>/<ab>/<id>-*.{webp,jpg}  pictures (thumbnail, preview, fullsize), made again when missing
 //	encoded/<user>/<ab>/<id>.mp4      a playable copy of a video a browser can't play as it is

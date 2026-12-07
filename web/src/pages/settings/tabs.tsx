@@ -289,6 +289,7 @@ function PhoneBackup({ immich }: { immich?: boolean }) {
         </Field>
         <p className="muted small">In PhotoSync: Settings → Configure → WebDAV, this address, user name and password, and a folder such as <code>Camera</code>; then Autotransfer. Only whole files are added, and a photo sent twice is kept once.</p>
         {inbox.received > 0 && <p className="muted small">{plural(inbox.received, 'file')} received{inbox.duplicates ? `, ${inbox.duplicates} already in your library` : ''}{inbox.last_at ? `, the last ${new Date(inbox.last_at).toLocaleString()}` : ''}.</p>}
+        {inbox.sidecars && (inbox.sidecars.kept > 0 || inbox.sidecars.waiting > 0) && <p className="muted small">Edits and metadata sent along (.aae, .xmp): {inbox.sidecars.kept} kept next to their photo{inbox.sidecars.waiting ? `, ${inbox.sidecars.waiting} waiting for their photo to arrive${inbox.driver !== 'native' ? ' (kept on this server: Immich has no place for them)' : ''}` : ''}.</p>}
         {inbox.watch && <p className="muted small">Watched folder: files put in the <code>{inbox.watch.folder}</code> folder on the server are taken in too ({inbox.watch.after === 'move' ? 'then moved to .imported' : inbox.watch.after === 'delete' ? 'then removed' : 'and left there'}){inbox.watch.imported ? `; ${inbox.watch.imported} so far` : ''}.</p>}
       </div>}
     </Section>

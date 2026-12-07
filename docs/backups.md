@@ -9,6 +9,7 @@ docker exec pocket-photos pocket-photos backup-end                           # r
 ```
 
 - `backup-begin` writes a tar to stdout (or `-o file`): `manifest.json` (every original with its size and SHA-1), `catalog.db` (a consistent SQLite snapshot: catalog, ID map, settings, accounts) and `secret.key`. On the Pocket library it first opens a **hold**: while it is open nothing is removed from disk (trash emptying and permanent deletes wait in `native_deferred_deletes`), so files the snapshot names stay until they are copied. New uploads may land after the snapshot; they are in the next backup. `-hold 12h` is the longest a hold lasts if `backup-end` never comes. `-originals` puts the originals in the same tar and releases the hold itself.
+- Sidecars (`.aae`, `.xmp`) kept next to their originals are in the manifest too (`"sidecar": true`, with their photo's ID), so they are copied with the originals and checked by `restore` and `restore-verify` (`"sidecars": n` in its output). Sidecars still waiting for their photo are in `DATA_DIR/inbox-sidecars` (docs/phone-backup.md).
 - `backup-end` releases the hold (`-reason` names it; default `backup`); deletions that waited happen then.
 - On the Immich drivers the tar is Pocket Photos' own part (accounts, ID map, key); back up Immich's database and media as a matched pair separately.
 

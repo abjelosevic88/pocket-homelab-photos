@@ -191,6 +191,25 @@ type Checker interface {
 	Have(ctx context.Context, sha1s []string) (map[string]string, error)
 }
 
+// SidecarKeeper is a library that keeps a photo's sidecars (an iPhone's .aae
+// edits, an .xmp) next to its original, so a backup and a restore carry them:
+// the Pocket library. A sidecar is never changed once written; one sent again
+// with other bytes is the new version (the old file goes).
+type SidecarKeeper interface {
+	AddSidecar(ctx context.Context, assetID, name string, body io.Reader) (*Sidecar, error)
+	OpenSidecar(ctx context.Context, assetID, name string) (io.ReadCloser, int64, error)
+}
+
+// Sidecar is a sidecar kept with a photo.
+type Sidecar struct {
+	AssetID string `json:"asset_id"`
+	Name    string `json:"name"`
+	Size    int64  `json:"size"`
+	SHA1    string `json:"sha1"`
+	// Same: these bytes were kept for the photo already (a phone sending it again).
+	Same bool `json:"same"`
+}
+
 // Library is one person's library through a driver. Every call is made as that
 // person: a driver never shows them what isn't theirs or shared with them.
 type Library interface {

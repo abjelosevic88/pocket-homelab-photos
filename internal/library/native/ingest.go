@@ -22,6 +22,7 @@ import (
 
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/cloud"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/store"
 )
 
 // MaxUpload is the largest original taken in.
@@ -115,6 +116,10 @@ func (s *Service) Ingest(ctx context.Context, owner int64, u library.Upload) (*l
 		modified = u.Taken
 	}
 	dirRel := path.Join("originals", fmt.Sprint(owner), when.Format("2006"), when.Format("01"))
+	newDir := false
+	if _, err := os.Stat(s.abs(dirRel)); err != nil {
+		newDir = true
+	}
 	if err := os.MkdirAll(s.abs(dirRel), 0o750); err != nil {
 		return nil, err
 	}
@@ -136,36 +141,46 @@ func (s *Service) Ingest(ctx context.Context, owner int64, u library.Upload) (*l
 	}
 	now := s.stamp()
 	sortAt := when.Format("2006-01-02T15:04:05")
-	tx, err := s.w.BeginTx(ctx, nil)
-	if err != nil {
+	// All of it arrived: from here on it is finished even if the phone hangs up.
+	// The file's name (and new folders) are on disk before the catalog says the
+	// photo is there, and the catalog's commit is on disk before the phone is
+	// told: whatever was acknowledged survives a power cut.
+	wctx := context.WithoutCancel(ctx)
+	if err := s.syncDirs(dirRel, newDir); err != nil {
 		_ = os.Remove(s.abs(rel))
-		return nil, err
+		return nil, fmt.Errorf("keep the original: %w", err)
 	}
-	_, err = tx.ExecContext(ctx, `INSERT INTO native_assets(id, owner_id, checksum, path, name, mime, kind, size, sort_at, added_at, file_modified)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, owner, sum, rel, name, mime, kind, n, sortAt, now, fmtTime(modified))
-	if err == nil {
-		_, err = tx.ExecContext(ctx, `INSERT INTO native_jobs(kind, asset_id, run_after, created_at, updated_at) VALUES('metadata', ?, ?, ?, ?)`, id, now, now, now)
+	if testHookPlaced != nil {
+		testHookPlaced(rel)
 	}
-	if err == nil {
-		err = tx.Commit()
-	} else {
-		_ = tx.Rollback()
-	}
+	err = store.Durably(wctx, s.w, func(c *sql.Conn) error {
+		if _, err := c.ExecContext(wctx, `INSERT INTO native_assets(id, owner_id, checksum, path, name, mime, kind, size, sort_at, added_at, file_modified)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, owner, sum, rel, name, mime, kind, n, sortAt, now, fmtTime(modified)); err != nil {
+			return err
+		}
+		_, err := c.ExecContext(wctx, `INSERT INTO native_jobs(kind, asset_id, run_after, created_at, updated_at) VALUES('metadata', ?, ?, ?, ?)`, id, now, now, now)
+		return err
+	})
 	if err != nil {
 		_ = os.Remove(s.abs(rel))
 		if strings.Contains(err.Error(), "UNIQUE") {
 			// another process (an import, a mover) took the same bytes in first
-			if id, e := s.byChecksum(context.WithoutCancel(ctx), owner, sum); e == nil {
+			if id, e := s.byChecksum(wctx, owner, sum); e == nil {
 				s.keepAlias(ctx, want, id)
 				return &library.Uploaded{ID: id, Duplicate: true}, nil
 			}
 		}
 		return nil, err
 	}
-	syncDir(s.abs(dirRel))
+	if testHookCommitted != nil {
+		testHookCommitted(id)
+	}
 	s.Kick()
 	return &library.Uploaded{ID: id}, nil
 }
+
+// Crash tests stop the process at these points (nil in the app).
+var testHookPlaced, testHookCommitted func(string)
 
 func (s *Service) byChecksum(ctx context.Context, owner int64, sum string) (string, error) {
 	var id string
@@ -238,11 +253,34 @@ func copyInto(dst *os.File, src string) error {
 	return dst.Sync()
 }
 
-func syncDir(p string) {
-	if d, err := os.Open(p); err == nil {
-		_ = d.Sync()
-		_ = d.Close()
+// syncDir makes a folder's entries (a new file's name in it) last a power cut.
+func syncDir(p string) error {
+	d, err := os.Open(p)
+	if err != nil {
+		return err
 	}
+	err = d.Sync()
+	if cerr := d.Close(); err == nil {
+		err = cerr
+	}
+	return err
+}
+
+// syncDirs syncs a folder under LIBRARY_DIR, and the folders above it up to
+// LIBRARY_DIR when it was just made (their entries for the new folders).
+func (s *Service) syncDirs(rel string, made bool) error {
+	if err := syncDir(s.abs(rel)); err != nil {
+		return err
+	}
+	if !made {
+		return nil
+	}
+	for d := path.Dir(rel); d != "." && d != "/"; d = path.Dir(d) {
+		if err := syncDir(s.abs(d)); err != nil {
+			return err
+		}
+	}
+	return syncDir(s.dir)
 }
 
 // safeName is a file name that can be kept on disk as it is.

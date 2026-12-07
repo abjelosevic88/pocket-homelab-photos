@@ -47,6 +47,7 @@ type bundleManifest struct {
 	LibraryDir  string                 `json:"library_dir,omitempty"`
 	Originals   bool                   `json:"originals_included"`
 	Assets      int                    `json:"assets"`
+	Sidecars    int                    `json:"sidecars,omitempty"` // .aae/.xmp kept next to their originals (in entries too)
 	Bytes       int64                  `json:"bytes"`
 	Note        string                 `json:"note,omitempty"`
 	Entries     []native.ManifestEntry `json:"entries"`
@@ -117,9 +118,14 @@ func runBackupBegin(args []string) {
 		release()
 		fail("backup-begin: manifest", err)
 	}
-	m.Entries, m.Assets = entries, len(entries)
+	m.Entries = entries
 	for _, e := range entries {
 		m.Bytes += e.Size
+		if e.Sidecar {
+			m.Sidecars++
+		} else {
+			m.Assets++
+		}
 	}
 
 	tw := tar.NewWriter(w)
@@ -152,7 +158,7 @@ func runBackupBegin(args []string) {
 		release()
 		fail("backup-begin", err)
 	}
-	fmt.Fprintf(os.Stderr, "%d originals, %d bytes, driver %s\n", m.Assets, m.Bytes, m.Driver)
+	fmt.Fprintf(os.Stderr, "%d originals, %d sidecars, %d bytes, driver %s\n", m.Assets, m.Sidecars, m.Bytes, m.Driver)
 }
 
 func runBackupEnd(args []string) {
@@ -341,10 +347,14 @@ func verify(catalog, lib string) {
 		fail("restore-verify", err)
 	}
 	var bytes int64
+	sidecars := 0
 	for _, e := range entries {
 		bytes += e.Size
+		if e.Sidecar {
+			sidecars++
+		}
 	}
-	out := map[string]any{"originals": len(entries), "bytes": bytes, "matching": len(entries) - len(problems), "problems": problems, "seconds": int(time.Since(start).Seconds())}
+	out := map[string]any{"originals": len(entries) - sidecars, "sidecars": sidecars, "bytes": bytes, "matching": len(entries) - len(problems), "problems": problems, "seconds": int(time.Since(start).Seconds())}
 	b, _ := json.MarshalIndent(out, "", " ")
 	fmt.Println(string(b))
 	if len(problems) > 0 {

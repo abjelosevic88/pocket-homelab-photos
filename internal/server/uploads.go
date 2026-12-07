@@ -20,6 +20,7 @@ import (
 	"time"
 
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/store"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -40,6 +41,13 @@ import (
 // Pieces wait in DATA_DIR/inbox-spool/chunked/<id>/; nothing reaches the
 // library until every piece is there and the checksum matches. Unfinished
 // uploads are removed after a week.
+//
+// A piece is acknowledged once it is on disk (file and folder synced), so the
+// pieces the server lists survive a power cut. Finishing is retried until it
+// succeeds: when every piece is there but the file isn't in the library yet
+// (the server stopped right after the last piece, or the library didn't
+// answer), asking for the upload again (POST or GET), sending any piece again,
+// or the server starting finishes it.
 
 // uploadChunk is the size of a piece (smaller in tests).
 var uploadChunk int64 = 32 << 20
@@ -110,13 +118,29 @@ func (s *Server) readUpload(id string) (*uploadMeta, error) {
 	return &m, nil
 }
 
+// writeUpload replaces meta.json, durably (synced file, then synced folder).
 func (s *Server) writeUpload(m *uploadMeta) error {
 	b, _ := json.Marshal(m)
-	tmp := filepath.Join(s.uploadDir(m.ID), "meta.json.tmp")
-	if err := os.WriteFile(tmp, b, 0o600); err != nil {
+	dir := s.uploadDir(m.ID)
+	tmp := filepath.Join(dir, "meta.json.tmp")
+	f, err := os.OpenFile(tmp, os.O_WRONLY|os.O_CREATE|os.O_TRUNC, 0o600)
+	if err != nil {
 		return err
 	}
-	return os.Rename(tmp, filepath.Join(s.uploadDir(m.ID), "meta.json"))
+	_, err = f.Write(b)
+	if err == nil {
+		err = f.Sync()
+	}
+	if cerr := f.Close(); err == nil {
+		err = cerr
+	}
+	if err == nil {
+		err = os.Rename(tmp, filepath.Join(dir, "meta.json"))
+	}
+	if err == nil {
+		err = syncDir(dir)
+	}
+	return err
 }
 
 func partName(n int) string { return fmt.Sprintf("part-%06d", n) }
@@ -194,8 +218,16 @@ func (s *Server) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 	mu.Lock()
 	defer mu.Unlock()
 	if m, err := s.readUpload(id); err == nil && m.UserID == u.ID {
-		writeJSON(w, 200, s.uploadAnswer(m))
-		return
+		err := s.finishIfComplete(r.Context(), u, l, m)
+		var ce checksumErr
+		if !errors.As(err, &ce) { // pieces that didn't add up were thrown away: it starts again below
+			if err != nil {
+				s.writeFinishErr(w, m, err)
+				return
+			}
+			writeJSON(w, 200, s.uploadAnswer(m))
+			return
+		}
 	}
 	// there already? then nothing has to be sent
 	if ck, ok := l.(library.Checker); ok {
@@ -205,7 +237,7 @@ func (s *Server) handleUploadStart(w http.ResponseWriter, r *http.Request) {
 		}
 	}
 	m := &uploadMeta{ID: id, UserID: u.ID, Name: in.Name, Path: p, SHA1: in.SHA1, Size: in.Size, Chunk: uploadChunk, Taken: taken, Created: time.Now().UTC()}
-	if err := os.MkdirAll(s.uploadDir(id), 0o700); err != nil {
+	if err := s.mkUploadDir(id); err != nil {
 		s.fail(w, err, "upload")
 		return
 	}
@@ -222,7 +254,84 @@ func (s *Server) handleUploadStatus(w http.ResponseWriter, r *http.Request) {
 	if m == nil {
 		return
 	}
+	if m.Done == nil && len(s.received(m)) == m.chunks() {
+		// finishing is a change: it waits while a switch between libraries pauses them (GET isn't gated)
+		done, ok := s.beginWrite()
+		if !ok {
+			w.Header().Set("Retry-After", "120")
+			writeErr(w, 503, "the library is being moved: try again in a few minutes")
+			return
+		}
+		defer done()
+		l := s.lib(w, r)
+		if l == nil {
+			return
+		}
+		mu := uploadLock(m.ID)
+		mu.Lock()
+		defer mu.Unlock()
+		if mm, err := s.readUpload(m.ID); err == nil {
+			m = mm // it may have finished meanwhile
+		}
+		if err := s.finishIfComplete(r.Context(), userFrom(r.Context()), l, m); err != nil {
+			s.writeFinishErr(w, m, err)
+			return
+		}
+	}
 	writeJSON(w, 200, s.uploadAnswer(m))
+}
+
+// mkUploadDir makes an upload's folder, durably (its parents may be new too).
+func (s *Server) mkUploadDir(id string) error {
+	if err := os.MkdirAll(s.uploadDir(id), 0o700); err != nil {
+		return err
+	}
+	for _, d := range []string{s.uploadsDir(), filepath.Dir(s.uploadsDir()), s.cfg.DataDir} {
+		if err := syncDir(d); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+// finishIfComplete adds an upload whose pieces are all there to the library
+// (m.Done is set then); nothing to do while pieces are missing or when it is
+// done. The caller holds the upload's lock.
+func (s *Server) finishIfComplete(ctx context.Context, u *store.User, l library.Library, m *uploadMeta) error {
+	if m.Done != nil || len(s.received(m)) < m.chunks() {
+		return nil
+	}
+	_, err := s.finishUpload(context.WithoutCancel(ctx), u, l, m)
+	return err
+}
+
+// beginWrite is a change made outside a request (or by a GET): false while a
+// switch between libraries pauses changes; else done must be called when it
+// is over (the switch waits for it).
+func (s *Server) beginWrite() (done func(), ok bool) {
+	if paused, _ := s.writesPaused(); paused {
+		return nil, false
+	}
+	s.moves.inflight.Add(1)
+	return func() { s.moves.inflight.Add(-1) }, true
+}
+
+// writeFinishErr answers a finish that failed.
+func (s *Server) writeFinishErr(w http.ResponseWriter, m *uploadMeta, err error) {
+	var ce checksumErr
+	if errors.As(err, &ce) {
+		writeErr(w, 422, err.Error())
+		return
+	}
+	s.log.Info("resumable upload: not added", "upload", m.ID, "error", err)
+	switch {
+	case errors.Is(err, library.ErrInvalid):
+		writeErr(w, 400, err.Error())
+	case errors.Is(err, library.ErrUnavailable):
+		writeErr(w, 503, "your photo library isn't answering; try again later")
+	default:
+		writeErr(w, 502, "the file couldn't be added: "+err.Error())
+	}
 }
 
 func (s *Server) ownUpload(w http.ResponseWriter, r *http.Request) *uploadMeta {
@@ -291,6 +400,13 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		s.fail(w, err, "upload")
 		return
 	}
+	if err := syncDir(dir); err != nil { // the piece is acknowledged: its name must last a power cut too
+		s.fail(w, err, "upload")
+		return
+	}
+	if testHookPiece != nil {
+		testHookPiece(m.ID, n)
+	}
 
 	mu := uploadLock(m.ID)
 	mu.Lock()
@@ -310,23 +426,13 @@ func (s *Server) handleUploadChunk(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// every piece is here: check the whole file, then add it once
-	ctx := context.WithoutCancel(r.Context())
-	d, err := s.finishUpload(ctx, w, r, m)
+	l := s.lib(w, r)
+	if l == nil {
+		return
+	}
+	d, err := s.finishUpload(context.WithoutCancel(r.Context()), userFrom(r.Context()), l, m)
 	if err != nil {
-		var ce checksumErr
-		if errors.As(err, &ce) {
-			writeErr(w, 422, err.Error())
-			return
-		}
-		s.log.Info("resumable upload: not added", "upload", m.ID, "error", err)
-		switch {
-		case errors.Is(err, library.ErrInvalid):
-			writeErr(w, 400, err.Error())
-		case errors.Is(err, library.ErrUnavailable):
-			writeErr(w, 503, "your photo library isn't answering; try again later")
-		default:
-			writeErr(w, 502, "the file couldn't be added: "+err.Error())
-		}
+		s.writeFinishErr(w, m, err)
 		return
 	}
 	uploadDoneHeaders(w, d)
@@ -368,7 +474,14 @@ func (p *partsReader) Close() {
 	}
 }
 
-func (s *Server) finishUpload(ctx context.Context, w http.ResponseWriter, r *http.Request, m *uploadMeta) (*uploadDone, error) {
+// testHookPiece runs after a piece is on disk, before the upload may finish (crash tests; nil in the app).
+var testHookPiece func(id string, n int)
+
+// finishUpload checks the whole file and adds it to the library: once (the
+// caller holds the upload's lock), and again safely (the library takes the
+// same bytes once). Done is remembered on disk before the pieces go, so a
+// stop at any point leaves either the pieces (it is finished again) or Done.
+func (s *Server) finishUpload(ctx context.Context, u *store.User, l library.Library, m *uploadMeta) (*uploadDone, error) {
 	// the checksum first: nothing half-right reaches the library
 	pr, err := s.openParts(m)
 	if err != nil {
@@ -385,10 +498,6 @@ func (s *Server) finishUpload(ctx context.Context, w http.ResponseWriter, r *htt
 		s.log.Info("resumable upload: checksum differs", "upload", m.ID, "want", m.SHA1, "got", got)
 		return nil, checksumErr{m.SHA1, got}
 	}
-	l := s.lib(w, r)
-	if l == nil {
-		return nil, library.Errorf(library.ErrUnavailable, "no library")
-	}
 	pr, err = s.openParts(m)
 	if err != nil {
 		return nil, err
@@ -401,20 +510,73 @@ func (s *Server) finishUpload(ctx context.Context, w http.ResponseWriter, r *htt
 	d := &uploadDone{ID: up.ID, Duplicate: up.Duplicate, At: time.Now().UTC()}
 	m.Done = d
 	if err := s.writeUpload(m); err != nil {
-		s.log.Warn("resumable upload: remember the result", "error", err)
+		// the pieces stay: the next try finds the photo there already and answers with it
+		m.Done = nil
+		return nil, fmt.Errorf("remember the finished upload: %w", err)
 	}
 	for i := 0; i < m.chunks(); i++ {
 		_ = os.Remove(filepath.Join(s.uploadDir(m.ID), partName(i)))
 	}
-	u := userFrom(r.Context())
-	_ = s.inboxPut(ctx, u.ID, inboxEntry{Path: m.Path, Size: m.Size, Modified: m.Taken, AssetID: up.ID, Duplicate: up.Duplicate})
+	if err := s.inboxPut(ctx, u.ID, inboxEntry{Path: m.Path, Size: m.Size, Modified: m.Taken, AssetID: up.ID, Duplicate: up.Duplicate}); err != nil {
+		s.log.Warn("resumable upload: list it in the inbox", "upload", m.ID, "error", err)
+	}
+	s.attachWaiting(ctx, u, l, m.Path, up.ID)
 	s.log.Info("phone inbox", "user", u.Email, "path", m.Path, "id", up.ID, "duplicate", up.Duplicate, "driver", s.driver(), "resumable", m.chunks())
 	return d, nil
+}
+
+// finishPending finishes the uploads whose pieces all arrived but that never
+// reached the library (the server stopped in between): at start, and every hour.
+func (s *Server) finishPending(ctx context.Context) int {
+	done, ok := s.beginWrite()
+	if !ok {
+		return 0 // a switch between libraries: the next look
+	}
+	defer done()
+	ents, _ := os.ReadDir(s.uploadsDir())
+	n := 0
+	for _, e := range ents {
+		if !e.IsDir() || !validUploadID(e.Name()) {
+			continue
+		}
+		m, err := s.readUpload(e.Name())
+		if err != nil || m.Done != nil || len(s.received(m)) < m.chunks() {
+			continue
+		}
+		u, err := s.store.GetUser(ctx, m.UserID)
+		if err != nil {
+			continue
+		}
+		l, err := s.library(ctx, u)
+		if err != nil {
+			s.log.Info("resumable upload: finish later", "upload", m.ID, "error", err)
+			continue
+		}
+		mu := uploadLock(m.ID)
+		mu.Lock()
+		if m, err = s.readUpload(m.ID); err == nil {
+			err = s.finishIfComplete(ctx, u, l, m)
+			if err != nil {
+				s.log.Warn("resumable upload: finish after a restart", "upload", m.ID, "error", err)
+			} else if m.Done != nil {
+				n++
+			}
+		}
+		mu.Unlock()
+	}
+	return n
 }
 
 // uploadsLoop removes uploads left unfinished for a week, and finished ones after two days.
 func (s *Server) uploadsLoop(ctx context.Context) {
 	for {
+		if n := s.finishPending(ctx); n > 0 {
+			s.log.Info("resumable uploads finished after a restart", "count", n)
+		}
+		if n := s.attachSpooled(ctx); n > 0 {
+			s.log.Info("phone inbox: waiting sidecars kept with their photos", "count", n)
+		}
+		s.sweepSpool(time.Now())
 		s.sweepUploads(time.Now())
 		select {
 		case <-ctx.Done():

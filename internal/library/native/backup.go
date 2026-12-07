@@ -140,6 +140,12 @@ func (s *Service) purge(ctx context.Context, ids []string) (int, error) {
 			if enc != "" {
 				files = append(files, enc)
 			}
+			// its sidecars go with it (their rows by the foreign key)
+			sc, err := sidecarPaths(ctx, c, id)
+			if err != nil {
+				return err
+			}
+			files = append(files, sc...)
 			if _, err := c.ExecContext(ctx, `UPDATE native_assets SET live_video_id=NULL WHERE live_video_id=?`, id); err != nil {
 				return err
 			}
@@ -165,6 +171,23 @@ func (s *Service) purge(ctx context.Context, ids []string) (int, error) {
 		s.remove(f)
 	}
 	return count, nil
+}
+
+func sidecarPaths(ctx context.Context, c *sql.Conn, id string) ([]string, error) {
+	rows, err := c.QueryContext(ctx, `SELECT path FROM native_sidecars WHERE asset_id=?`, id)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var p string
+		if err := rows.Scan(&p); err != nil {
+			return nil, err
+		}
+		out = append(out, p)
+	}
+	return out, rows.Err()
 }
 
 func (s *Service) remove(rel string) {
@@ -204,7 +227,7 @@ func (s *Service) FlushDeferred(ctx context.Context) error {
 	for _, f := range files {
 		// a file that came back meanwhile (the same photo uploaded again under the same name) stays
 		var n int
-		_ = s.r.QueryRowContext(ctx, `SELECT COUNT(1) FROM native_assets WHERE path=? OR encoded=?`, f, f).Scan(&n)
+		_ = s.r.QueryRowContext(ctx, `SELECT (SELECT COUNT(1) FROM native_assets WHERE path=? OR encoded=?) + (SELECT COUNT(1) FROM native_sidecars WHERE path=?)`, f, f, f).Scan(&n)
 		if n == 0 {
 			s.remove(f)
 		}
@@ -240,18 +263,29 @@ func (s *Service) EmptyTrash(ctx context.Context) (int, error) {
 	return total, nil
 }
 
-// ManifestEntry is one original in a backup's manifest.
+// ManifestEntry is one original (or one sidecar kept with it) in a backup's manifest.
 type ManifestEntry struct {
 	ID       string `json:"id"`
 	Owner    int64  `json:"owner"`
 	Path     string `json:"path"`
 	Size     int64  `json:"size"`
 	Checksum string `json:"sha1"`
+	// Sidecar: an .aae or .xmp kept with the photo ID (not a photo of its own).
+	Sidecar bool `json:"sidecar,omitempty"`
 }
 
-// Manifest lists the originals a catalog (a snapshot file) refers to.
+// Manifest lists the originals a catalog (a snapshot file) refers to, and the sidecars kept with them.
 func Manifest(ctx context.Context, db *sql.DB) ([]ManifestEntry, error) {
-	rows, err := db.QueryContext(ctx, `SELECT id, owner_id, path, size, checksum FROM native_assets ORDER BY path`)
+	q := `SELECT id, owner_id, path, size, checksum, 0 FROM native_assets ORDER BY path`
+	var n int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='native_sidecars'`).Scan(&n); err != nil {
+		return nil, err
+	}
+	if n > 0 { // a catalog from before sidecars were kept has none
+		q = `SELECT id, owner_id, path, size, checksum, 0 FROM native_assets
+			UNION ALL SELECT asset_id, owner_id, path, size, checksum, 1 FROM native_sidecars ORDER BY 3`
+	}
+	rows, err := db.QueryContext(ctx, q)
 	if err != nil {
 		return nil, err
 	}
@@ -259,7 +293,7 @@ func Manifest(ctx context.Context, db *sql.DB) ([]ManifestEntry, error) {
 	var out []ManifestEntry
 	for rows.Next() {
 		var e ManifestEntry
-		if err := rows.Scan(&e.ID, &e.Owner, &e.Path, &e.Size, &e.Checksum); err != nil {
+		if err := rows.Scan(&e.ID, &e.Owner, &e.Path, &e.Size, &e.Checksum, &e.Sidecar); err != nil {
 			return nil, err
 		}
 		out = append(out, e)
@@ -274,8 +308,8 @@ type Problem struct {
 	Reason string `json:"reason"`
 }
 
-// Verify checks every original a manifest lists under dir: it is there, has
-// the size and the SHA-1 the catalog recorded. progress (may be nil) is called
+// Verify checks every original (and sidecar) a manifest lists under dir: it is
+// there, has the size and the SHA-1 the catalog recorded. progress (may be nil) is called
 // after each file.
 func Verify(ctx context.Context, dir string, entries []ManifestEntry, progress func(done int)) ([]Problem, error) {
 	var out []Problem

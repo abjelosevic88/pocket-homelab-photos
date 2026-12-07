@@ -57,6 +57,8 @@ export interface Inbox {
   username: string
   driver: string
   received: number
+  /** .aae / .xmp sent along: kept next to their photo, or waiting for it to arrive */
+  sidecars?: { kept: number; waiting: number }
   duplicates: number
   last_at?: string
   watch?: { folder: string; imported: number; last_at?: string; after: string }

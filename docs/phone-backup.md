@@ -17,10 +17,23 @@ The app (Forgejo `Homelab/homelab-photos-app`) signs in through `/app-signin` in
 - `PUT` adds the file through the driver's upload. The same file again (per person) is answered with success and not added twice; an upload cut off half-way adds nothing.
 - `PROPFIND` lists what the inbox has received (so apps that check before sending see their files), `MKCOL` makes folders (only remembered, the library has no folders).
 - `DELETE` and `MOVE` never remove a photo from the library: they only forget the inbox entry.
-- Sidecars (`.aae`, `.xmp`, `.thm`, …) are accepted and listed but not kept.
+- **Sidecars `.aae` and `.xmp` are kept** (an iPhone's edits, metadata from a desktop app). One whose photo is in the same inbox folder (matched by name: `IMG_0001.AAE`, `IMG_O0001.AAE` or `IMG_0001.HEIC.xmp` with `IMG_0001.HEIC`) goes next to the photo's original in the Pocket library (`IMG_0001.AAE` beside `IMG_0001.HEIC`), and into backups with it. One that arrives before its photo waits in `DATA_DIR/inbox-sidecars` and moves next to the photo when it arrives; on Immich, which has no place for a sidecar after the upload, they stay there (back up `DATA_DIR`). Settings → Phone backup counts them. Larger than 16 MB is refused (413), not cut short. `GET` gives a sidecar back; `DELETE` of one still waiting removes it, one kept with its photo stays like the photo.
+- Other files phones send along (`.thm`, `.json`, `Thumbs.db`, `.nomedia`, …) are accepted and listed but not kept.
 - On Immich drivers the upload is spooled to `DATA_DIR/inbox-spool` first (Immich needs the length up front), so leave room there for the largest video.
 
 `INBOX_ENABLED=false` switches it off.
+
+## What an acknowledgement means
+
+A `201`/`204` from the inbox, and the `201` with `X-Photo-ID` that ends a resumable upload, are sent only once the photo (or sidecar) is on disk: the file and its folder are synced, and the catalog's commit is made with `synchronous=FULL` (the rest of the app runs with `NORMAL`). So a phone that was told "uploaded" never has to send it again after a crash or a power cut; a phone that wasn't told sends it again and gets the photo already there.
+
+Resumable uploads: each piece is acknowledged once it is on disk too. When every piece is there but the file never reached the library (the server stopped right after the last piece, or the library didn't answer), asking for the upload again (`POST /api/v1/photos/uploads` with the same file, or `GET …/uploads/{id}`), sending any piece again, or the server starting finishes it.
+
+Tested by killing the server process (SIGKILL) at the points that matter: after a photo's file is placed but before its commit, after the commit, after the acknowledgement, and right after the last piece of a resumable upload (`TestUploadSurvivesAbruptShutdown`, `TestBackupSurvivesAbruptShutdown`): after the restart everything acknowledged, sidecars included, is in a backup and passes restore-verify. A real power cut (lost page cache) can't be simulated in a test; that is what the syncs above are for.
+
+### The iPhone app and edits
+
+The app backs up the **originals** of each photo (the picture, a RAW beside it, a Live Photo's video). It does not send the edits made in Photos (the `.adjustmentData` resource, an `.AAE` when exported) or the edited render: a photo edited on the iPhone is backed up as it was taken. The server keeps `.aae` files now, so the app could send them along (as `<name>.AAE` in the photo's folder) in a later version; until then, apps like PhotoSync that send `.AAE` files keep the edits.
 
 ## The watched folder
 

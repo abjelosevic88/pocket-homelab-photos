@@ -20,6 +20,7 @@ import (
 
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/cloud"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library/native"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/store"
 	"github.com/go-chi/chi/v5"
 )
@@ -40,6 +41,7 @@ import (
 //     photo: the library keeps one original per person;
 //   - the folder lists what the phone sent (names, sizes, dates), so an app
 //     that checks the server first doesn't send it again;
+//   - an .aae or .xmp sent along is kept with its photo (sidecars.go);
 //   - deleting or moving files in the inbox never deletes a photo.
 
 const davPrefix = "/dav"
@@ -50,8 +52,10 @@ func init() {
 	}
 }
 
-// sidecars are files phones send along that aren't photos: kept in the list, not in the library.
-var sidecars = map[string]bool{".aae": true, ".xmp": true, ".json": true, ".txt": true, ".db": true, ".ini": true, ".nomedia": true, ".thm": true}
+// listedOnly are files phones send along that aren't photos and aren't kept:
+// in the list (so the app sees they arrived), not in the library. The .aae and
+// .xmp sidecars are kept (sidecars.go).
+var listedOnly = map[string]bool{".json": true, ".txt": true, ".db": true, ".ini": true, ".nomedia": true, ".thm": true}
 
 func (s *Server) davRoutes(r interface {
 	Handle(string, http.Handler)
@@ -160,13 +164,15 @@ type inboxEntry struct {
 	Modified  time.Time
 	AssetID   string
 	Duplicate bool
+	SidecarOf string // a sidecar kept with this photo
+	Spool     string // a sidecar waiting for its photo, in DATA_DIR/inbox-sidecars
 }
 
 func (s *Server) inboxGet(ctx context.Context, uid int64, p string) (*inboxEntry, error) {
 	var e inboxEntry
 	var mod string
-	err := s.store.DB.QueryRowContext(ctx, `SELECT path, dir, size, modified, asset_id, duplicate FROM inbox_entries WHERE user_id=? AND path=?`, uid, p).
-		Scan(&e.Path, &e.Dir, &e.Size, &mod, &e.AssetID, &e.Duplicate)
+	err := s.store.DB.QueryRowContext(ctx, `SELECT path, dir, size, modified, asset_id, duplicate, sidecar_of, spool FROM inbox_entries WHERE user_id=? AND path=?`, uid, p).
+		Scan(&e.Path, &e.Dir, &e.Size, &mod, &e.AssetID, &e.Duplicate, &e.SidecarOf, &e.Spool)
 	if err != nil {
 		return nil, err
 	}
@@ -185,12 +191,17 @@ func (s *Server) inboxDirExists(ctx context.Context, uid int64, p string) bool {
 	return n > 0
 }
 
+// inboxPut records what arrived at a path; on disk (synchronous=FULL) when it
+// returns, since the phone is told right after.
 func (s *Server) inboxPut(ctx context.Context, uid int64, e inboxEntry) error {
-	_, err := s.store.DB.ExecContext(ctx, `INSERT INTO inbox_entries(user_id, path, dir, size, modified, asset_id, driver, duplicate, received_at)
-		VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id, path) DO UPDATE SET dir=excluded.dir, size=excluded.size, modified=excluded.modified,
-		asset_id=excluded.asset_id, driver=excluded.driver, duplicate=excluded.duplicate, received_at=excluded.received_at`,
-		uid, e.Path, e.Dir, e.Size, store.FormatTime(e.Modified), e.AssetID, s.driver(), e.Duplicate, store.Now())
-	return err
+	return store.Durably(ctx, s.store.DB, func(c *sql.Conn) error {
+		_, err := c.ExecContext(ctx, `INSERT INTO inbox_entries(user_id, path, dir, size, modified, asset_id, driver, duplicate, received_at, sidecar_of, spool)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id, path) DO UPDATE SET dir=excluded.dir, size=excluded.size, modified=excluded.modified,
+		asset_id=excluded.asset_id, driver=excluded.driver, duplicate=excluded.duplicate, received_at=excluded.received_at,
+		sidecar_of=excluded.sidecar_of, spool=excluded.spool`,
+			uid, e.Path, e.Dir, e.Size, store.FormatTime(e.Modified), e.AssetID, s.driver(), e.Duplicate, store.Now(), e.SidecarOf, e.Spool)
+		return err
+	})
 }
 
 // inboxMkdirs makes the folders above a path.
@@ -224,7 +235,11 @@ func (s *Server) davPut(w http.ResponseWriter, r *http.Request, u *store.User, p
 	}
 	_, missing := s.inboxGet(ctx, u.ID, p) // nil: it was there already (overwritten: 204)
 	ext := strings.ToLower(path.Ext(name))
-	if strings.HasPrefix(name, ".") || sidecars[ext] {
+	if native.IsSidecar(name) && !strings.HasPrefix(name, "._") {
+		s.davPutSidecar(w, r, u, p, missing != nil)
+		return
+	}
+	if strings.HasPrefix(name, ".") || listedOnly[ext] {
 		// not a photo: listed so the app sees it arrived, not kept
 		n, err := io.Copy(io.Discard, io.LimitReader(r.Body, 64<<20))
 		if err != nil {
@@ -280,6 +295,7 @@ func (s *Server) davPut(w http.ResponseWriter, r *http.Request, u *store.User, p
 		return
 	}
 	s.log.Info("phone inbox", "user", u.Email, "path", p, "id", up.ID, "duplicate", up.Duplicate, "driver", s.driver())
+	s.attachWaiting(context.WithoutCancel(ctx), u, l, p, up.ID)
 	w.Header().Set("ETag", `"`+up.ID+`"`)
 	w.Header().Set("OC-ETag", `"`+up.ID+`"`)
 	if !modified.IsZero() {
@@ -380,6 +396,10 @@ func (s *Server) davGet(w http.ResponseWriter, r *http.Request, u *store.User, p
 	}
 	if e.Dir {
 		w.Header().Set("Content-Type", "text/plain; charset=utf-8")
+		return
+	}
+	if e.SidecarOf != "" || e.Spool != "" {
+		s.davGetSidecar(w, r, u, e)
 		return
 	}
 	if e.AssetID == "" {
@@ -603,6 +623,17 @@ func (s *Server) davDelete(w http.ResponseWriter, r *http.Request, u *store.User
 		http.Error(w, "can't delete the inbox", http.StatusForbidden)
 		return
 	}
+	// a sidecar still waiting for its photo goes with its entry (one kept with its photo stays, like the photo)
+	var spooled []string
+	if rows, err := s.store.DB.QueryContext(ctx, `SELECT spool FROM inbox_entries WHERE user_id=? AND spool<>'' AND (path=? OR substr(path,1,?)=?)`, u.ID, p, len(p)+1, p+"/"); err == nil {
+		for rows.Next() {
+			var sp string
+			if rows.Scan(&sp) == nil {
+				spooled = append(spooled, sp)
+			}
+		}
+		rows.Close()
+	}
 	res, err := s.store.DB.ExecContext(ctx, `DELETE FROM inbox_entries WHERE user_id=? AND (path=? OR substr(path,1,?)=?)`, u.ID, p, len(p)+1, p+"/")
 	if err != nil {
 		s.fail(w, err, "inbox")
@@ -611,6 +642,9 @@ func (s *Server) davDelete(w http.ResponseWriter, r *http.Request, u *store.User
 	if n, _ := res.RowsAffected(); n == 0 {
 		http.NotFound(w, r)
 		return
+	}
+	for _, sp := range spooled {
+		_ = os.Remove(filepath.Join(s.sidecarSpool(), filepath.FromSlash(sp)))
 	}
 	w.WriteHeader(http.StatusNoContent)
 }
@@ -645,29 +679,33 @@ func (s *Server) davMove(w http.ResponseWriter, r *http.Request, u *store.User, 
 	}
 	defer tx.Rollback()
 	_, _ = tx.ExecContext(ctx, `DELETE FROM inbox_entries WHERE user_id=? AND (path=? OR substr(path,1,?)=?)`, u.ID, to, len(to)+1, to+"/")
-	rows, err := tx.QueryContext(ctx, `SELECT path, dir, size, modified, asset_id, duplicate, received_at FROM inbox_entries
+	rows, err := tx.QueryContext(ctx, `SELECT path, dir, size, modified, asset_id, duplicate, received_at, sidecar_of, spool FROM inbox_entries
 		WHERE user_id=? AND (path=? OR substr(path,1,?)=?)`, u.ID, p, len(p)+1, p+"/")
 	if err != nil {
 		s.fail(w, err, "inbox")
 		return
 	}
 	type ent struct {
-		path, mod, asset, recv string
-		dir, dup               bool
-		size                   int64
+		path, mod, asset, recv, sidecarOf, spool string
+		dir, dup                                 bool
+		size                                     int64
 	}
 	var all []ent
 	for rows.Next() {
 		var e ent
-		if rows.Scan(&e.path, &e.dir, &e.size, &e.mod, &e.asset, &e.dup, &e.recv) == nil {
+		if rows.Scan(&e.path, &e.dir, &e.size, &e.mod, &e.asset, &e.dup, &e.recv, &e.sidecarOf, &e.spool) == nil {
 			all = append(all, e)
 		}
 	}
 	rows.Close()
 	for _, e := range all {
 		np := to + strings.TrimPrefix(e.path, p)
-		if _, err := tx.ExecContext(ctx, `INSERT INTO inbox_entries(user_id, path, dir, size, modified, asset_id, driver, duplicate, received_at)
-			VALUES(?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id, path) DO NOTHING`, u.ID, np, e.dir, e.size, e.mod, e.asset, s.driver(), e.dup, e.recv); err != nil {
+		spool := e.spool
+		if !move && spool != "" {
+			spool = "" // a copy of a waiting sidecar is listed; the one file stays with the original entry
+		}
+		if _, err := tx.ExecContext(ctx, `INSERT INTO inbox_entries(user_id, path, dir, size, modified, asset_id, driver, duplicate, received_at, sidecar_of, spool)
+			VALUES(?,?,?,?,?,?,?,?,?,?,?) ON CONFLICT(user_id, path) DO NOTHING`, u.ID, np, e.dir, e.size, e.mod, e.asset, s.driver(), e.dup, e.recv, e.sidecarOf, spool); err != nil {
 			s.fail(w, err, "inbox")
 			return
 		}
@@ -722,6 +760,9 @@ func (s *Server) handleInbox(w http.ResponseWriter, r *http.Request) {
 	var last sql.NullString
 	_ = s.store.DB.QueryRowContext(r.Context(), `SELECT COUNT(1), COALESCE(SUM(duplicate),0), MAX(received_at) FROM inbox_entries WHERE user_id=? AND dir=0 AND asset_id<>''`, u.ID).Scan(&n, &dups, &last)
 	out["received"], out["duplicates"], out["last_at"] = n, dups, last.String
+	var kept, waiting int
+	_ = s.store.DB.QueryRowContext(r.Context(), `SELECT COALESCE(SUM(sidecar_of<>''),0), COALESCE(SUM(spool<>''),0) FROM inbox_entries WHERE user_id=? AND dir=0`, u.ID).Scan(&kept, &waiting)
+	out["sidecars"] = map[string]int{"kept": kept, "waiting": waiting}
 	if s.cfg.WatchDir != "" {
 		var wn int
 		var wlast sql.NullString
