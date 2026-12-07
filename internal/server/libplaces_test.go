@@ -38,6 +38,26 @@ func TestLibraryPlaces(t *testing.T) {
 	if err := s.chooseLibraryDir(ctx, "/etc/pocket-library"); err == nil {
 		t.Fatal("a folder that isn't offered was taken")
 	}
+	for _, bad := range []string{big, "relative/dir", "/nowhere/library"} {
+		if err := s.chooseLibraryDir(ctx, bad); err == nil {
+			t.Fatalf("%s was taken", bad)
+		}
+	}
+	full := filepath.Join(big, "full")
+	_ = os.MkdirAll(full, 0o750)
+	_ = os.WriteFile(filepath.Join(full, "x"), nil, 0o600)
+	if err := s.chooseLibraryDir(ctx, full); err == nil {
+		t.Fatal("a folder with files in it was taken")
+	}
+	s.cfg.ImmichOriginals = "/data=" + big
+	if err := s.chooseLibraryDir(ctx, filepath.Join(big, "upload", "x")); err == nil {
+		t.Fatal("Immich's own folder was taken")
+	}
+	own := filepath.Join(big, "photos", "family")
+	if err := s.checkLibraryDir(own); err != nil {
+		t.Fatalf("a new folder of one's own: %v", err)
+	}
+	s.cfg.ImmichOriginals = ""
 	if err := s.chooseLibraryDir(ctx, got[1].Dir); err != nil {
 		t.Fatal(err)
 	}

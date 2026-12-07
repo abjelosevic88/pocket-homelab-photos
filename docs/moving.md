@@ -29,7 +29,9 @@ compose `immich` profile only decide a fresh one, and once an install has moved 
    - *to your own Immich:* its address, and a key for every person (or Pocket Core hands them out). An Immich
      version outside the tested range is refused;
    - *to the Pocket library:* pick **which disk** it goes on. Photos lists every writable disk mounted into its
-     container, with the free space; to offer another, mount it and restart, e.g.
+     container, with the free space, or takes a new or empty folder of your own on one of them (any path on those
+     disks; not a disk's top or Immich's own folders). It can't take a path on the server outside them: it runs in
+     a container and sees only what is mounted into it; to offer another, mount it and restart, e.g.
      `- /mnt/storage/pocket-photos:/disks/storage` (offered as `/disks/storage/pocket-library`). With
      `IMMICH_ORIGINALS` originals are read from Immich's folder instead of downloaded; on a disk that is the same
      mount as Immich's folder they are **hard-linked** ("No extra space"): mount Immich's folder read-write, e.g.

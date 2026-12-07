@@ -146,7 +146,7 @@ function Choose({ status, reload }: { status: MoveStatus; reload: () => void }) 
 function PlanView({ plan, busy, onPlace }: { plan: Plan; busy: boolean; onPlace: (dir: string) => void }) {
   return (
     <div className="stack">
-      {plan.places && plan.places.length > 0 && <Field label="Which disk" help={plan.places.length > 1 ? 'The disks Pocket Photos can write to. Another disk shows up here once it is mounted into the Pocket Photos container (docs/moving.md).' : 'Only one disk is mounted into Pocket Photos. Mount another into its container to offer it here (docs/moving.md).'}>
+      {plan.places && plan.places.length > 0 && <Field label="Which disk" help={plan.places.length > 1 ? 'The disks Pocket Photos can write to, or a new or empty folder of your own on one of them. Pocket Photos runs in a container: it sees only the disks mounted into it, so another disk shows up here once it is mounted there (docs/moving.md).' : 'Only one disk is mounted into Pocket Photos. Mount another into its container to offer it here (docs/moving.md).'}>
         <div className="set-list">{plan.places.map(p => (
           <label key={p.dir} className={`set-list-row ${p.dir === plan.library_dir ? 'current' : ''}`}>
             <input type="radio" name="library-dir" checked={p.dir === plan.library_dir} disabled={busy} onChange={() => onPlace(p.dir)} />
@@ -154,6 +154,7 @@ function PlanView({ plan, busy, onPlace }: { plan: Plan; busy: boolean; onPlace:
               <div className="muted small">{bytes(p.free_bytes)} free{p.hard_links ? ' · Immich’s originals are hard-linked here, not copied' : ''}</div></div>
           </label>))}
         </div>
+        <OwnFolder plan={plan} busy={busy} onPlace={onPlace} />
       </Field>}
       {plan.problems.map(p => <div key={p} className="callout danger"><Icon name="alert" size={15} /><span>{p}</span></div>)}
       <dl className="set-dl">
@@ -168,6 +169,20 @@ function PlanView({ plan, busy, onPlace }: { plan: Plan; busy: boolean; onPlace:
       </table>
       {plan.notes.map(n => <p key={n} className="muted small">{n}</p>)}
     </div>
+  )
+}
+
+/** A folder of one's own on one of the disks offered (new or empty). */
+function OwnFolder({ plan, busy, onPlace }: { plan: Plan; busy: boolean; onPlace: (dir: string) => void }) {
+  const offered = (plan.places || []).some(p => p.dir === plan.library_dir)
+  const [dir, setDir] = useState(offered ? '' : plan.library_dir || '')
+  const mounts = (plan.places || []).map(p => p.mount)
+  return (
+    <form className="row wrap" onSubmit={e => { e.preventDefault(); if (dir.trim()) onPlace(dir.trim()) }}>
+      <input className="grow" value={dir} onChange={e => setDir(e.target.value)} spellCheck={false} disabled={busy}
+        placeholder={`Or a folder of your own, e.g. ${(mounts[mounts.length - 1] || '/data')}/photos`} aria-label="A folder of your own" />
+      <button type="submit" className="btn sm" disabled={busy || !dir.trim()}>Use this folder</button>
+    </form>
   )
 }
 

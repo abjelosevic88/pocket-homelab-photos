@@ -124,6 +124,42 @@ func probeWritable(dir string) bool {
 	return true
 }
 
+// immichFolders are Immich's own, in its upload location: never the Pocket library.
+var immichFolders = map[string]bool{"library": true, "upload": true, "thumbs": true, "encoded-video": true, "profile": true, "backups": true}
+
+// checkLibraryDir: one of the places offered, or a new or empty folder of your own
+// on one of those disks (not the disk's top, not inside Immich's own folders).
+func (s *Server) checkLibraryDir(dir string) error {
+	for _, p := range s.libraryPlaces() {
+		if p.Dir == dir {
+			return nil
+		}
+	}
+	if !filepath.IsAbs(dir) {
+		return fmt.Errorf("%s: give the whole path, starting with /", dir)
+	}
+	mounts := writableMounts()
+	m := mountOf(dir, mounts)
+	if m == "" || skipMount(dir) {
+		return fmt.Errorf("%s isn't on a disk Pocket Photos can write to (%s)", dir, strings.Join(mounts, ", "))
+	}
+	if dir == m {
+		return fmt.Errorf("%s is the top of the disk: choose a folder inside it, such as %s", dir, filepath.Join(m, "pocket-library"))
+	}
+	if s.cfg.ImmichOriginals != "" {
+		_, od, _ := strings.Cut(s.cfg.ImmichOriginals, "=")
+		if rel, err := filepath.Rel(od, dir); err == nil && !strings.HasPrefix(rel, "..") {
+			if first := strings.Split(rel, string(filepath.Separator))[0]; immichFolders[first] || rel == "." {
+				return fmt.Errorf("%s is Immich's own folder: choose another, such as %s", dir, filepath.Join(od, "pocket-library"))
+			}
+		}
+	}
+	if es, err := os.ReadDir(dir); err == nil && len(es) > 0 {
+		return fmt.Errorf("%s isn't empty: choose a new or empty folder", dir)
+	}
+	return nil
+}
+
 // nativeHasPhotos: the Pocket library holds something already (its folder can't change then).
 func (s *Server) nativeHasPhotos(ctx context.Context) bool {
 	var n int
@@ -138,12 +174,8 @@ func (s *Server) chooseLibraryDir(ctx context.Context, dir string) error {
 	if dir == "" || dir == "." || dir == s.cfg.LibraryDir {
 		return nil
 	}
-	ok := false
-	for _, p := range s.libraryPlaces() {
-		ok = ok || p.Dir == dir
-	}
-	if !ok {
-		return fmt.Errorf("%s isn't one of the disks Pocket Photos can write to", dir)
+	if err := s.checkLibraryDir(dir); err != nil {
+		return err
 	}
 	if s.nativeHasPhotos(ctx) {
 		return fmt.Errorf("the Pocket library already holds photos in %s: it stays there", s.cfg.LibraryDir)
