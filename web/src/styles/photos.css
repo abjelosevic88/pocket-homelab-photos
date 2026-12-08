@@ -60,6 +60,13 @@
 .group-head:hover .group-check, .picking .group-check, .group-check.on, .group-check:focus-visible { opacity: 1; }
 .group-check.on { color: var(--accent); }
 @media (hover: none) { .group-check { opacity: .8; } }
+/* the library's grid: groups and rows placed by lib/layout, only those near the screen drawn */
+.photo-groups.virtual { display: block; position: relative; }
+.photo-groups.virtual .photo-group { display: block; position: absolute; left: 0; right: 0; }
+.photo-groups.virtual .group-head { box-sizing: border-box; }
+.photo-row { position: absolute; left: 0; right: 0; display: flex; }
+.photo-row.last::after { content: ""; flex-grow: 999; }
+.tile-open img { background-size: cover; background-position: center; }
 .photo-grid { display: flex; flex-wrap: wrap; gap: 4px; --row: 190px; }
 .photo-grid.compact { --row: 128px; gap: 3px; }
 .photo-grid::after { content: ""; flex-grow: 999; }

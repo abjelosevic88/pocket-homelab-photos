@@ -515,7 +515,7 @@ func (s *Server) handleLibMedia(w http.ResponseWriter, r *http.Request) {
 
 func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request, l library.Library, id string, kind library.MediaKind) {
 	o := library.MediaOptions{Edited: r.URL.Query().Get("edited") != "false", Headers: http.Header{}}
-	for _, k := range []string{"Range", "If-Range", "Accept"} {
+	for _, k := range []string{"Range", "If-Range", "Accept", "If-None-Match", "If-Modified-Since"} {
 		if v := r.Header.Get(k); v != "" {
 			o.Headers.Set(k, v)
 		}
@@ -530,6 +530,13 @@ func (s *Server) serveMedia(w http.ResponseWriter, r *http.Request, l library.Li
 }
 
 // relayMedia sends a file from the library: never as a page that could run anything.
+//
+// The browser may keep it (private: never a shared cache) but must ask again
+// before each use (no-cache): the answer is a 304 with no body when its copy is
+// still the file, given only after the library said this person may see the
+// photo. So a picture already seen isn't downloaded again, and one taken away
+// (an album left, a photo deleted) isn't shown from the cache either, which
+// "immutable" for a year would do.
 func relayMedia(w http.ResponseWriter, r *http.Request, m *library.Media) {
 	h := w.Header()
 	for k, v := range m.Header {
@@ -537,13 +544,38 @@ func relayMedia(w http.ResponseWriter, r *http.Request, m *library.Media) {
 	}
 	h.Set("Content-Security-Policy", "sandbox; default-src 'none'")
 	h.Set("X-Content-Type-Options", "nosniff")
-	h.Set("Cache-Control", "private, no-store")
-	if m.Content != nil { // a local file: ranges, If-Range and HEAD answered here
+	h.Set("Cache-Control", mediaCache)
+	if m.Content != nil { // a local file: ranges, If-Range, If-None-Match and HEAD answered here
+		if h.Get("ETag") == "" {
+			if tag := fileTag(m); tag != "" {
+				h.Set("ETag", tag)
+			}
+		}
 		http.ServeContent(w, r, "", m.ModTime, m.Content)
 		return
 	}
 	w.WriteHeader(m.Status)
 	_, _ = io.Copy(w, m.Body)
+}
+
+// mediaCache is how browsers may keep a photo's pictures and files.
+const mediaCache = "private, no-cache"
+
+// fileTag is a strong ETag of a local file: when it was written and its size.
+// The library's pictures are written whole and then renamed into place, so a
+// new picture (an edit, a rotation) always has a new time.
+func fileTag(m *library.Media) string {
+	if m.ModTime.IsZero() {
+		return ""
+	}
+	size, err := m.Content.Seek(0, io.SeekEnd)
+	if err != nil {
+		return ""
+	}
+	if _, err := m.Content.Seek(0, io.SeekStart); err != nil {
+		return ""
+	}
+	return `"` + strconv.FormatInt(m.ModTime.UnixNano(), 36) + "-" + strconv.FormatInt(size, 36) + `"`
 }
 
 func (s *Server) handleLibEdits(w http.ResponseWriter, r *http.Request) {

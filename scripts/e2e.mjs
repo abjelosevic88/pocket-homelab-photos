@@ -984,6 +984,52 @@ try {
   assert.equal(await page.locator('.tile').count(), 0, 'periodic check removes the revoked library')
   console.log('PASS: Core revocation on focus and while open; account/counts cleared; unchanged checks preserve grid')
 
+  // A long library: only the rows near the screen are drawn, the timeline follows the
+  // month at the top (worked out from the layout), each tile shows its ThumbHash at once.
+  {
+    const big = await context.newPage()
+    big.setDefaultTimeout(8000)
+    big.on('pageerror', e => errors.push(e.message))
+    const N = 3000, hash = 'GJcCpKL3p8qHeIeIeIZ/h/iIhw==' // red | blue
+    const items = Array.from({ length: N }, (_, i) => {
+      const t = new Date(Date.UTC(2026, 5, 1) - i * 6 * 36e5).toISOString()
+      return { id: uuid('e', i + 1), kind: 'image', name: `IMG_${i}.JPG`, mime: 'image/jpeg', taken_at: t.slice(0, 19), taken: t, added_at: t, favorite: false, archived: false, trashed: false, width: i % 3 ? 4000 : 3000, height: i % 3 ? 3000 : 4000, thumbhash: hash }
+    })
+    const months = new Map()
+    for (const a of items) months.set(a.taken_at.slice(0, 7) + '-01', (months.get(a.taken_at.slice(0, 7) + '-01') || 0) + 1)
+    await big.route('**/api/v1/photos/search', route => route.fulfill({ json: { items } }))
+    await big.route('**/api/v1/photos/timeline', route => route.fulfill({ json: [...months].map(([date, count]) => ({ date, count })) }))
+    await big.goto(base + '/')
+    await big.locator('.tile').first().waitFor()
+    const drawn = () => big.locator('.tile').count()
+    const atTop = await drawn()
+    assert.ok(atTop > 20 && atTop < 400, `draws only the rows near the screen (${atTop} of ${N})`)
+    const sizes = await big.evaluate(() => ({ grid: document.querySelector('.photo-groups').getBoundingClientRect().height, screen: innerHeight }))
+    assert.ok(sizes.grid > 20 * sizes.screen, 'the grid is as tall as all of its photos')
+    assert.match(await big.locator('.tile-open img').first().evaluate(i => i.style.backgroundImage), /^url\("data:image\/png;base64,/, 'ThumbHash placeholder')
+    // halfway down: the rows there are drawn and the timeline shows their month
+    await big.locator('.content').evaluate(el => { el.scrollTop = el.scrollHeight / 2 })
+    await big.waitForTimeout(250)
+    const middle = await big.evaluate(() => {
+      const root = document.querySelector('.content').getBoundingClientRect()
+      const near = [...document.querySelectorAll('[data-photo-month]')].find(el => el.getBoundingClientRect().bottom >= root.top + 100)
+      return { month: near?.dataset.photoMonth, active: document.querySelector('.timeline-month.active')?.getAttribute('aria-label') || '', n: document.querySelectorAll('.tile').length }
+    })
+    assert.ok(middle.month && middle.n < 400, `drawn halfway down: ${middle.n}`)
+    const name = new Date(Number(middle.month.slice(0, 4)), Number(middle.month.slice(5)) - 1, 1).toLocaleDateString(undefined, { month: 'long' })
+    assert.ok(middle.active.startsWith(`Jump to ${name} ${middle.month.slice(0, 4)},`), `timeline follows the top row: ${middle.active} vs ${middle.month}`)
+    // the very end: the oldest photo is there
+    await big.locator('.content').evaluate(el => { el.scrollTop = el.scrollHeight })
+    await big.waitForTimeout(250)
+    assert.equal(await big.locator(`[aria-label="Select IMG_${N - 1}.JPG"]`).count(), 1, 'the last photo is drawn at the end')
+    assert.ok(await drawn() < 400)
+    // opening a photo far down opens that one
+    await big.locator('.tile-open').last().click()
+    await big.locator('.viewer').waitFor()
+    await big.close()
+    console.log(`PASS: ${N}-photo library drawn in windows (${atTop} tiles at the top), month from the layout, ThumbHash placeholders`)
+  }
+
   assert.deepEqual(errors, [])
   console.log(`PASS: ${photos.length}-photo library, viewer details/description/favorite/navigation, portrait fit, zoom to the pointer + pan + keys + ctrl-wheel, add to album, protected sharing link, palette search, albums/people/memories/places/sharing, map zoom/pan/counts/viewer, timeline year/month jumps and mobile toggle, Files + Documents imports, clouds (cards, filters + endless scroll, import, lightbox place, account map, rescan polling, add WebDAV / Nextcloud via Core / Drive OAuth, someone else's 404, Places markers), upload tray, theme from Settings, five widths with the phone drawer.`)
 } finally {

@@ -37,7 +37,7 @@ The types and paths are in Pocket Core's SDK, `sdk/photos.go` (copied into `thir
 | `/api/v1/photos/people…` | People (`?hidden=&page=`), one person, their face picture; `PATCH …/{id}` `{"name"}`, `{"hidden"}`, `{"birth_date"}`; `POST …/{id}/merge` `{"ids"}` (their faces go to `{id}`), on both drivers |
 | `/api/v1/photos/shared-links…` | Shared links, with the public URL already filled in |
 
-Errors are JSON `{error, code}`: `404 not_found`, `501 not_supported` (this library hasn't got that), `503 unavailable` (it is down or refused the key), `409 connection_unavailable` (the person has no library yet). Media answers carry `Content-Security-Policy: sandbox`, `nosniff` and `private, no-store`.
+Errors are JSON `{error, code}`: `404 not_found`, `501 not_supported` (this library hasn't got that), `503 unavailable` (it is down or refused the key), `409 connection_unavailable` (the person has no library yet). Media answers carry `Content-Security-Policy: sandbox`, `nosniff` and `private, no-cache` with an ETag (a local file's is its write time and size; Immich's are passed through, and `If-None-Match` / `If-Modified-Since` are passed on to it). A 304 is only answered after the library has found the photo for this person. Not `immutable`: a cached picture would outlive a revoked album or a deleted photo, and the `c=` address key isn't always there.
 
 Linked apps reach these with a Core link token:
 

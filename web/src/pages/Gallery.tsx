@@ -164,7 +164,11 @@ function GalleryInner({ view }: { view: GalleryView }) {
         scrollOnCommit.current = true
         scrollAfterLoad.current = false
       }
-      setAssets(old => (cursor ? [...old, ...v.items.filter(a => !old.some(o => o.id === a.id))] : v.items))
+      setAssets(old => {
+        if (!cursor) return v.items
+        const seen = new Set(old.map(o => o.id)) // one pass, however long the list already is
+        return [...old, ...v.items.filter(a => !seen.has(a.id))]
+      })
       // A smart search shows its best matches on one page.
       setNext(smart ? null : v.next || null)
     } catch (e) {
@@ -221,25 +225,8 @@ function GalleryInner({ view }: { view: GalleryView }) {
     setVisibleMonth('')
     setSp(prev => { const next = new URLSearchParams(prev); if (date) next.set('date', date); else next.delete('date'); return next })
   }
-  // Follow the month at the top of the viewport, including newly paginated photos.
-  useEffect(() => {
-    if (view !== 'library' || replacing) return
-    const root = document.querySelector('.content')
-    if (!root) return
-    let frame = 0
-    const update = () => {
-      cancelAnimationFrame(frame)
-      frame = requestAnimationFrame(() => {
-        if (root.scrollTop < 80) { setVisibleMonth(''); return }
-        const top = root.getBoundingClientRect().top + 100
-        const tile = [...root.querySelectorAll<HTMLElement>('[data-photo-month]')].find(el => el.getBoundingClientRect().bottom >= top)
-        if (tile) setVisibleMonth(tile.dataset.photoMonth || '')
-      })
-    }
-    root.addEventListener('scroll', update, { passive: true })
-    update()
-    return () => { cancelAnimationFrame(frame); root.removeEventListener('scroll', update) }
-  }, [view, assets, replacing])
+  // The month at the top of the screen (the grid works it out from its layout, as it scrolls).
+  const followMonth = view === 'library' && !replacing ? setVisibleMonth : undefined
 
   const ids = [...selected]
   const done = (msg: string) => { toast(msg); setSelected(new Set()); setSelecting(false); setDialog(null); bump() }
@@ -351,7 +338,7 @@ function GalleryInner({ view }: { view: GalleryView }) {
       {error && <div className="callout danger"><Icon name="alert" size={15} /><span className="grow">{error}</span><button type="button" className="btn sm" onClick={() => load()}>Try again</button></div>}
       {assets.length > 0 && <div className="gallery-results" aria-busy={replacing}>
         {replacing && <span className="gallery-refresh-status" role="status">Loading photos…</span>}
-        <div inert={replacing || undefined}><PhotoGrid assets={assets} grouping={smart ? 'all' : grouping} selected={selected} setSelected={setSelected} selecting={selecting} onOpen={setViewer} /></div>
+        <div inert={replacing || undefined}><PhotoGrid assets={assets} grouping={smart ? 'all' : grouping} selected={selected} setSelected={setSelected} selecting={selecting} onOpen={setViewer} onTopMonth={followMonth} /></div>
       </div>}
       {loading && (!assets.length || !replacing) && <Loading label={assets.length ? 'Loading more…' : 'Loading your moments…'} />}
       {!loading && !error && !assets.length && (
