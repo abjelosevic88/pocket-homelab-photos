@@ -16,7 +16,8 @@ BENCH_PASS=benchbench-123
 export TMPDIR="$BENCH_ROOT/tmp" GOTMPDIR="$BENCH_ROOT/tmp"; mkdir -p "$TMPDIR"
 space_ok() { # stop before a long step when /tmp or / runs low
   local t r; t=$(df --output=avail -k /tmp | tail -1); r=$(df --output=avail -k / | tail -1)
-  if (( t < 150*1024 || r < 40*1024*1024 )); then echo "low space: /tmp ${t} KB, / ${r} KB free" >&2; return 1; fi
+  # / only holds the host's own files (Docker lives on /mnt/storage): ROOT_MIN_GB guards the box, not the bench
+  if (( t < 150*1024 || r < ${ROOT_MIN_GB:-10}*1024*1024 )); then echo "low space: /tmp ${t} KB, / ${r} KB free" >&2; return 1; fi
 }
 HERE="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 RESULTS="${RESULTS:-$BENCH_ROOT/results}"
