@@ -120,6 +120,11 @@ func (s *Service) RunPending(ctx context.Context) error {
 			}
 		}
 		if !did {
+			// one started in the background (CatchUpML) finishes first: it is
+			// part of the work pending, and this one checks what it left
+			for s.dupScan.Load() && ctx.Err() == nil {
+				time.Sleep(5 * time.Millisecond)
+			}
 			s.scanDuplicates(ctx)
 			return nil
 		}
@@ -643,40 +648,57 @@ func (s *Service) extractMotion(ctx context.Context, a *row, x exifData) error {
 	return tx.Commit()
 }
 
-// findMP4 finds an MP4 appended after a JPEG: an ftyp box after the picture's end.
+// findMP4 finds an MP4 appended after a JPEG: an ftyp box after the picture's
+// end. The file is read a window at a time (1 MiB and the KiB before it, for
+// the end of the picture), not whole: a bulk import reading many photos at
+// once holds a few MiB, not each photo's size.
 func findMP4(r io.ReaderAt, size int64) int64 {
+	return findMP4Window(r, size, 1<<20)
+}
+
+func findMP4Window(r io.ReaderAt, size int64, chunk int64) int64 {
 	if size > 128<<20 || size < 4096 {
 		return -1
 	}
-	b := make([]byte, size)
-	if _, err := r.ReadAt(b, 0); err != nil && !errors.Is(err, io.EOF) {
-		return -1
-	}
-	from := 1024
-	for {
-		i := bytes.Index(b[from:], []byte("ftyp"))
-		if i < 0 {
+	const back = 1024 + 4 // what a match looks at before the box: the KiB before it
+	buf := make([]byte, min(size, chunk+back+8))
+	for off := int64(1024); off < size; off += chunk {
+		// the window: the bytes before off a match looks back at, the chunk
+		// where "ftyp" may start, and the bytes after it a match reads
+		lo := max(0, off-back)
+		hi := min(size, off+chunk+8)
+		b := buf[:hi-lo]
+		if _, err := r.ReadAt(b, lo); err != nil && !errors.Is(err, io.EOF) {
 			return -1
 		}
-		p := from + i - 4
-		from += i + 4
-		if p < 1024 || p+12 > len(b) {
-			continue
-		}
-		boxLen := binary.BigEndian.Uint32(b[p:])
-		brand := string(b[p+8 : p+12])
-		if boxLen < 16 || boxLen > 256 {
-			continue
-		}
-		switch brand {
-		case "isom", "mp41", "mp42", "avc1", "iso2", "iso4", "iso5", "iso6", "M4V ", "qt  ", "MSNV", "3gp4", "3gp5":
-			// the picture before it ends with EOI (FF D9), possibly padded
-			tail := b[max(0, p-64):p]
-			if bytes.Contains(tail, []byte{0xFF, 0xD9}) || bytes.Contains(b[max(0, p-1024):p], []byte("MotionPhoto_Data")) {
-				return int64(p)
+		from := int(off - lo)
+		stop := int(min(off+chunk, size) - lo) // "ftyp" starting here or later is the next window's
+		for from < stop {
+			i := bytes.Index(b[from:], []byte("ftyp"))
+			if i < 0 || from+i >= stop {
+				break
+			}
+			p := from + i - 4 // the box starts 4 bytes before its type
+			from += i + 4
+			if lo+int64(p) < 1024 || p+12 > len(b) {
+				continue
+			}
+			boxLen := binary.BigEndian.Uint32(b[p:])
+			brand := string(b[p+8 : p+12])
+			if boxLen < 16 || boxLen > 256 {
+				continue
+			}
+			switch brand {
+			case "isom", "mp41", "mp42", "avc1", "iso2", "iso4", "iso5", "iso6", "M4V ", "qt  ", "MSNV", "3gp4", "3gp5":
+				// the picture before it ends with EOI (FF D9), possibly padded
+				tail := b[max(0, p-64):p]
+				if bytes.Contains(tail, []byte{0xFF, 0xD9}) || bytes.Contains(b[max(0, p-1024):p], []byte("MotionPhoto_Data")) {
+					return lo + int64(p)
+				}
 			}
 		}
 	}
+	return -1
 }
 
 // findBox finds a top-level ISO box and returns its payload.

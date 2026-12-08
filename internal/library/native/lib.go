@@ -185,9 +185,11 @@ const smartMax = 1000
 func (l *Lib) Search(ctx context.Context, q library.Query) (*library.Page, error) {
 	if t := strings.TrimSpace(q.Text); t != "" && q.Match == "smart" && q.Order != "random" {
 		// without the ML add-on (off, or away now) this is the metadata search below
-		if cands, ok := l.s.smartCandidates(ctx, t, smartMax); ok {
+		where, args := l.whereText(q, false)
+		among := func() ([]string, error) { return l.s.visibleIDs(ctx, where, args) }
+		if cands, ok := l.s.smartCandidates(ctx, t, smartMax, among); ok {
 			// then what the metadata search finds (a person's or a place's name), after the pictures that show it
-			return l.smartSearch(ctx, q, append(cands, l.s.metadataCandidates(ctx, t, cands)...))
+			return l.smartSearch(ctx, q, append(cands, l.s.metadataCandidates(ctx, t, where, args, cands)...))
 		}
 	}
 	where, args := l.where(q)
@@ -252,10 +254,29 @@ func (l *Lib) Search(ctx context.Context, q library.Query) (*library.Page, error
 	return page, nil
 }
 
-// metadataCandidates are the photos whose file name, place, camera,
-// description, albums or people match the words (the metadata search), less
-// those already in have.
-func (s *Service) metadataCandidates(ctx context.Context, text string, have []scored) []scored {
+// visibleIDs are the photos a filter lets through (the person's own, or an
+// album they are in, and the query's other rules): what smart search ranks.
+func (s *Service) visibleIDs(ctx context.Context, where string, args []any) ([]string, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT a.id FROM native_assets a WHERE `+where, args...)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []string
+	for rows.Next() {
+		var id string
+		if err := rows.Scan(&id); err != nil {
+			return nil, err
+		}
+		out = append(out, id)
+	}
+	return out, rows.Err()
+}
+
+// metadataCandidates are the photos the filter lets through whose file name,
+// place, camera, description, albums or people match the words (the metadata
+// search), less those already in have.
+func (s *Service) metadataCandidates(ctx context.Context, text, where string, args []any, have []scored) []scored {
 	expr := ftsQuery(text, "")
 	if expr == "" {
 		return nil
@@ -264,7 +285,9 @@ func (s *Service) metadataCandidates(ctx context.Context, text string, have []sc
 	for _, c := range have {
 		seen[c.id] = true
 	}
-	rows, err := s.r.QueryContext(ctx, `SELECT i.asset_id FROM native_search x JOIN native_search_ids i ON i.n = x.rowid WHERE native_search MATCH ? LIMIT ?`, expr, smartMax)
+	a := append(append([]any{}, args...), expr, smartMax)
+	rows, err := s.r.QueryContext(ctx, `SELECT a.id FROM native_assets a WHERE `+where+`
+		AND a.id IN (SELECT i.asset_id FROM native_search x JOIN native_search_ids i ON i.n = x.rowid WHERE native_search MATCH ?) LIMIT ?`, a...)
 	if err != nil {
 		return nil
 	}

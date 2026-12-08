@@ -365,7 +365,7 @@ func (s *Service) doML(ctx context.Context, job string, a *row) error {
 			ON CONFLICT(asset_id) DO UPDATE SET model=excluded.model, vec=excluded.vec`, a.ID, m, packVec(vec)); err != nil {
 			return err
 		}
-		s.vec.put(m, a.ID, vec)
+		s.vec.put(m, a.ID, a.Owner, vec)
 		if sw := s.MLSwitchesNow(); sw.Duplicates {
 			if err := s.checkDuplicates(ctx, a.Owner, a.ID, m, vec, sw.DuplicateMatch); err != nil {
 				s.log.Warn("duplicates", "asset", a.ID, "error", err)
@@ -529,13 +529,15 @@ func dot(a, b []float32) float32 {
 
 // vecIndex is every photo's smart-search vector in memory, as int8 with a
 // scale each (about 9 MB for 18,000 photos at 512 numbers), searched by a
-// plain loop: no vector extension, no CGO.
+// plain loop: no vector extension, no CGO. Each vector knows its photo's
+// owner, so a search ranks only among the photos the person may see.
 type vecIndex struct {
 	mu     sync.RWMutex
 	model  string
 	loaded bool
 	dim    int
 	ids    []string
+	owner  []int64
 	pos    map[string]int
 	q      []int8
 	scale  []float32
@@ -543,7 +545,7 @@ type vecIndex struct {
 
 func (x *vecIndex) reset() {
 	x.mu.Lock()
-	x.loaded, x.model, x.ids, x.pos, x.q, x.scale, x.dim = false, "", nil, nil, nil, nil, 0
+	x.loaded, x.model, x.ids, x.owner, x.pos, x.q, x.scale, x.dim = false, "", nil, nil, nil, nil, nil, 0
 	x.mu.Unlock()
 }
 
@@ -562,7 +564,7 @@ func quantize(v []float32, into []int8) float32 {
 }
 
 // putLocked adds or replaces a photo's vector (x.mu held).
-func (x *vecIndex) putLocked(id string, v []float32) {
+func (x *vecIndex) putLocked(id string, owner int64, v []float32) {
 	if x.dim == 0 {
 		x.dim = len(v)
 	}
@@ -577,19 +579,50 @@ func (x *vecIndex) putLocked(id string, v []float32) {
 		i = len(x.ids)
 		x.pos[id] = i
 		x.ids = append(x.ids, id)
+		x.owner = append(x.owner, owner)
 		x.q = append(x.q, make([]int8, x.dim)...)
 		x.scale = append(x.scale, 0)
 	}
+	x.owner[i] = owner
 	x.scale[i] = quantize(v, x.q[i*x.dim:(i+1)*x.dim])
 }
 
-func (x *vecIndex) put(model, id string, v []float32) {
+func (x *vecIndex) put(model, id string, owner int64, v []float32) {
 	x.mu.Lock()
 	defer x.mu.Unlock()
 	if !x.loaded || x.model != model {
 		return // read whole from the catalog at the next search
 	}
-	x.putLocked(id, v)
+	x.putLocked(id, owner, v)
+}
+
+// drop takes photos out (purged: their rows are gone): the last vector
+// moves into each one's place, so the index stays packed.
+func (x *vecIndex) drop(ids []string) {
+	x.mu.Lock()
+	defer x.mu.Unlock()
+	for _, id := range ids {
+		i, ok := x.pos[id]
+		if !ok {
+			continue
+		}
+		last := len(x.ids) - 1
+		if i != last {
+			x.ids[i], x.owner[i], x.scale[i] = x.ids[last], x.owner[last], x.scale[last]
+			copy(x.q[i*x.dim:(i+1)*x.dim], x.q[last*x.dim:(last+1)*x.dim])
+			x.pos[x.ids[i]] = i
+		}
+		delete(x.pos, id)
+		x.ids, x.owner, x.scale = x.ids[:last], x.owner[:last], x.scale[:last]
+		x.q = x.q[:last*x.dim]
+	}
+}
+
+// size is how many vectors are in memory.
+func (x *vecIndex) size() int {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	return len(x.ids)
 }
 
 // load reads the vectors of a model from the catalog (once).
@@ -606,19 +639,20 @@ func (s *Service) vecLoad(ctx context.Context, model string) error {
 	if x.loaded && x.model == model {
 		return nil
 	}
-	x.model, x.dim, x.ids, x.pos, x.q, x.scale = model, 0, nil, map[string]int{}, nil, nil
-	rows, err := s.r.QueryContext(ctx, `SELECT asset_id, vec FROM native_embeddings WHERE model=?`, model)
+	x.model, x.dim, x.ids, x.owner, x.pos, x.q, x.scale = model, 0, nil, nil, map[string]int{}, nil, nil
+	rows, err := s.r.QueryContext(ctx, `SELECT e.asset_id, a.owner_id, e.vec FROM native_embeddings e JOIN native_assets a ON a.id=e.asset_id WHERE e.model=?`, model)
 	if err != nil {
 		return err
 	}
 	defer rows.Close()
 	for rows.Next() {
 		var id string
+		var owner int64
 		var b []byte
-		if err := rows.Scan(&id, &b); err != nil {
+		if err := rows.Scan(&id, &owner, &b); err != nil {
 			return err
 		}
-		x.putLocked(id, unpackVec(b))
+		x.putLocked(id, owner, unpackVec(b))
 	}
 	if err := rows.Err(); err != nil {
 		return err
@@ -632,27 +666,68 @@ type scored struct {
 	score float32
 }
 
-// nearest are the n photos whose vectors are closest to v, closest first,
-// those scoring at least floor.
-func (x *vecIndex) nearest(v []float32, n int, floor float32) []scored {
+// at is the score of vector i against v (x.mu held).
+func (x *vecIndex) at(i int, v []float32) float32 {
+	q := x.q[i*x.dim : (i+1)*x.dim]
+	var s float32
+	for j, f := range v {
+		s += float32(q[j]) * f
+	}
+	return s * x.scale[i]
+}
+
+// best keeps the n highest scores, closest first.
+func best(out []scored, n int) []scored {
+	sort.Slice(out, func(i, j int) bool {
+		if out[i].score != out[j].score {
+			return out[i].score > out[j].score
+		}
+		return out[i].id < out[j].id
+	})
+	return out[:min(n, len(out))]
+}
+
+// nearestAmong are the n photos of among whose vectors are closest to v,
+// closest first, those scoring at least floor. among is what the person may
+// see (and the query's other filters let through): photos outside it are
+// never ranked, so another person's library can't push them out of the n.
+func (x *vecIndex) nearestAmong(v []float32, among []string, n int, floor float32) []scored {
 	x.mu.RLock()
 	defer x.mu.RUnlock()
 	if len(v) != x.dim || len(x.ids) == 0 {
 		return nil
 	}
-	out := make([]scored, 0, len(x.ids))
-	for i, id := range x.ids {
-		q := x.q[i*x.dim : (i+1)*x.dim]
-		var s float32
-		for j, f := range v {
-			s += float32(q[j]) * f
+	var out []scored
+	for _, id := range among {
+		i, ok := x.pos[id]
+		if !ok {
+			continue
 		}
-		if s*x.scale[i] >= floor {
-			out = append(out, scored{id, s * x.scale[i]})
+		if s := x.at(i, v); s >= floor {
+			out = append(out, scored{id, s})
 		}
 	}
-	sort.Slice(out, func(i, j int) bool { return out[i].score > out[j].score })
-	return out[:min(n, len(out))]
+	return best(out, n)
+}
+
+// nearestOwned are the n photos of one owner closest to v, closest first,
+// those scoring at least floor.
+func (x *vecIndex) nearestOwned(v []float32, owner int64, n int, floor float32) []scored {
+	x.mu.RLock()
+	defer x.mu.RUnlock()
+	if len(v) != x.dim || len(x.ids) == 0 {
+		return nil
+	}
+	var out []scored
+	for i := range x.ids {
+		if x.owner[i] != owner {
+			continue
+		}
+		if s := x.at(i, v); s >= floor {
+			out = append(out, scored{x.ids[i], s})
+		}
+	}
+	return best(out, n)
 }
 
 // textVecs keeps the vectors of the last searches (a page of results asks again).
@@ -721,11 +796,12 @@ func (s *Service) neutral(ctx context.Context, c ML, model, lang string) ([]floa
 	return n, nil
 }
 
-// smartCandidates are the photos of the install that show the words, closest
-// first (only those above the cut-off); false when smart search can't be used
-// now (off, the add-on away, the other languages' model still loading): the
-// caller searches the metadata instead.
-func (s *Service) smartCandidates(ctx context.Context, text string, n int) ([]scored, bool) {
+// smartCandidates are the photos that show the words, closest first (only
+// those above the cut-off), ranked only among the photos among returns (what
+// the person may see and the query lets through); false when smart search
+// can't be used now (off, the add-on away, the other languages' model still
+// loading): the caller searches the metadata instead.
+func (s *Service) smartCandidates(ctx context.Context, text string, n int, among func() ([]string, error)) ([]scored, bool) {
 	sw := s.MLSwitchesNow()
 	if !sw.SmartSearch {
 		return nil, false
@@ -777,7 +853,12 @@ func (s *Service) smartCandidates(ctx context.Context, text string, n int) ([]sc
 		s.log.Warn("smart search: vectors", "error", err)
 		return nil, false
 	}
-	return s.vec.nearest(v, n, float32(sw.SearchCutoff)), true
+	ids, err := among()
+	if err != nil {
+		s.log.Warn("smart search: the photos to rank", "error", err)
+		return nil, false
+	}
+	return s.vec.nearestAmong(v, ids, n, float32(sw.SearchCutoff)), true
 }
 
 // WarmLanguage asks the add-on for the other languages' model now (it is

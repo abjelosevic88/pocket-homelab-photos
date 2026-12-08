@@ -104,15 +104,18 @@ func held(ctx context.Context, c *sql.Conn, now string) (bool, error) {
 
 // purge removes assets for good: their rows (albums, faces, edits, jobs and
 // published IDs go with them), their Live Photo or motion video, and their
-// files: at once, or after the open backup holds.
+// files: at once, or after the open backup holds. Their vectors leave the
+// smart-search index and their faces the owners' face sets in memory.
 func (s *Service) purge(ctx context.Context, ids []string) (int, error) {
 	if len(ids) == 0 {
 		return 0, nil
 	}
-	var files []string
+	var files, gone []string
 	var count int
+	owners := map[int64]bool{}
 	err := s.immediate(ctx, func(c *sql.Conn) error {
-		files, count = nil, 0
+		files, gone, count = nil, nil, 0
+		clear(owners)
 		hold, err := held(ctx, c, s.stamp())
 		if err != nil {
 			return err
@@ -152,6 +155,8 @@ func (s *Service) purge(ctx context.Context, ids []string) (int, error) {
 			if _, err := c.ExecContext(ctx, `DELETE FROM native_assets WHERE id=?`, id); err != nil {
 				return err
 			}
+			gone = append(gone, id)
+			owners[owner] = true
 			count++
 		}
 		if hold {
@@ -166,6 +171,10 @@ func (s *Service) purge(ctx context.Context, ids []string) (int, error) {
 	})
 	if err != nil {
 		return 0, err
+	}
+	s.vec.drop(gone)
+	for o := range owners {
+		s.facesChanged(o) // read again, without the purged faces, when next needed
 	}
 	for _, f := range files {
 		s.remove(f)

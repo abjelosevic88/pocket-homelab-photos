@@ -32,9 +32,18 @@ func (s *Service) checkDuplicates(ctx context.Context, owner int64, id, model st
 	if err := s.vecLoad(ctx, model); err != nil {
 		return err
 	}
+	// the index is int8: a little room below the line, then each checked
+	// exactly; only the owner's photos are ranked (another person's look-alikes
+	// can't fill the 64)
+	near := s.vec.nearestOwned(unitVec(vec), owner, 64, float32(match-0.01))
+	return s.groupDuplicates(ctx, owner, id, model, vec, match, near)
+}
+
+// groupDuplicates checks the photos found near one photo against its full
+// vector and puts those as close as the line in a group with it; the photo is
+// marked checked either way.
+func (s *Service) groupDuplicates(ctx context.Context, owner int64, id, model string, vec []float32, match float64, near []scored) error {
 	v := unitVec(vec)
-	// the index is int8: a little room below the line, then each checked exactly
-	near := s.vec.nearest(v, 64, float32(match-0.01))
 	var ids []string
 	for _, c := range near {
 		if c.id != id {
@@ -141,6 +150,21 @@ func (s *Service) scanDuplicates(ctx context.Context) int {
 		_, _ = s.w.ExecContext(ctx, `DELETE FROM native_ml WHERE kind=? AND model<>?`, jobDupes, tag)
 	}
 	done := 0
+	// a whole library to check (moved in, switched on, the setting changed):
+	// every pair of the owner's photos at once (dupjoin.go), not photo by photo
+	if owners, err := s.dupBacklog(ctx, model, tag); err == nil {
+		for _, o := range owners {
+			if ctx.Err() != nil || s.quiet.Load() {
+				break
+			}
+			n, err := s.dupJoinScan(ctx, o, model, tag, sw.DuplicateMatch)
+			done += n
+			if err != nil {
+				s.log.Warn("duplicates", "owner", o, "error", err)
+				return done
+			}
+		}
+	}
 	for ctx.Err() == nil && !s.quiet.Load() {
 		type item struct {
 			id    string
@@ -177,6 +201,115 @@ func (s *Service) scanDuplicates(ctx context.Context) int {
 		s.log.Info("duplicates: photos checked", "count", done)
 	}
 	return done
+}
+
+// dupJoinMin is how many photos an owner has waiting to be checked for the
+// scan to compare every pair of theirs at once instead of photo by photo.
+// Measured 2026-12-07 (docs/ml.md): at 100,000 photos one photo takes about
+// 60 ms, the whole join about a minute, so a thousand photos are about even.
+var dupJoinMin = 1000
+
+// dupBacklog are the owners with at least dupJoinMin photos to check.
+func (s *Service) dupBacklog(ctx context.Context, model, tag string) ([]int64, error) {
+	rows, err := s.r.QueryContext(ctx, `SELECT a.owner_id FROM native_embeddings e JOIN native_assets a ON a.id=e.asset_id
+		WHERE e.model=? AND a.trashed_at IS NULL AND a.live_of IS NULL
+		AND NOT EXISTS (SELECT 1 FROM native_ml m WHERE m.asset_id=a.id AND m.kind=? AND m.model=?)
+		GROUP BY a.owner_id HAVING COUNT(1) >= ?`, model, jobDupes, tag, dupJoinMin)
+	if err != nil {
+		return nil, err
+	}
+	defer rows.Close()
+	var out []int64
+	for rows.Next() {
+		var o int64
+		if err := rows.Scan(&o); err != nil {
+			return nil, err
+		}
+		out = append(out, o)
+	}
+	return out, rows.Err()
+}
+
+// dupJoinScan checks an owner's waiting photos with one join over all their
+// photos: those with a photo near them are grouped as one by one, the rest
+// marked checked many at a time.
+func (s *Service) dupJoinScan(ctx context.Context, owner int64, model, tag string, match float64) (int, error) {
+	if err := s.vecLoad(ctx, model); err != nil {
+		return 0, err
+	}
+	all, js := s.vec.ownedSet(owner)
+	pairs := js.pairs(float32(match - 0.01))
+	near := map[string][]scored{}
+	for _, p := range pairs {
+		a, b := all[p[0]], all[p[1]]
+		near[a] = append(near[a], scored{id: b})
+		near[b] = append(near[b], scored{id: a})
+	}
+	rows, err := s.r.QueryContext(ctx, `SELECT a.id FROM native_embeddings e JOIN native_assets a ON a.id=e.asset_id
+		WHERE a.owner_id=? AND e.model=? AND a.trashed_at IS NULL AND a.live_of IS NULL
+		AND NOT EXISTS (SELECT 1 FROM native_ml m WHERE m.asset_id=a.id AND m.kind=? AND m.model=?)`, owner, model, jobDupes, tag)
+	if err != nil {
+		return 0, err
+	}
+	var waiting []string
+	for rows.Next() {
+		var id string
+		if rows.Scan(&id) == nil {
+			waiting = append(waiting, id)
+		}
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, err
+	}
+	done := 0
+	var alone []string
+	flush := func() error {
+		if len(alone) == 0 {
+			return nil
+		}
+		tx, err := s.w.BeginTx(ctx, nil)
+		if err != nil {
+			return err
+		}
+		defer tx.Rollback()
+		now := s.stamp()
+		for _, id := range alone {
+			if _, err := tx.ExecContext(ctx, `INSERT INTO native_ml(asset_id, kind, model, done_at) VALUES(?,?,?,?)
+				ON CONFLICT(asset_id, kind) DO UPDATE SET model=excluded.model, done_at=excluded.done_at`, id, jobDupes, tag, now); err != nil {
+				return err
+			}
+		}
+		if err := tx.Commit(); err != nil {
+			return err
+		}
+		done += len(alone)
+		alone = alone[:0]
+		return nil
+	}
+	for _, id := range waiting {
+		if ctx.Err() != nil || s.quiet.Load() {
+			break
+		}
+		nb := near[id]
+		if len(nb) == 0 {
+			if alone = append(alone, id); len(alone) >= 500 {
+				if err := flush(); err != nil {
+					return done, err
+				}
+			}
+			continue
+		}
+		var b []byte
+		if err := s.qr(ctx, `SELECT vec FROM native_embeddings WHERE asset_id=? AND model=?`, id, model).Scan(&b); err != nil {
+			continue // gone meanwhile: the photo-by-photo pass after this sees to it
+		}
+		if err := s.groupDuplicates(ctx, owner, id, model, unpackVec(b), match, nb); err != nil {
+			return done, err
+		}
+		done++
+	}
+	return done, flush()
 }
 
 // embedModel is the model of the picture vectors kept (the add-on's, else the one most vectors have).

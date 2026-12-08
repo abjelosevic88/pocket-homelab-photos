@@ -50,10 +50,17 @@ photos), by a plain loop: no vector extension, no CGO.
 CLIP's raw scores sit close together and some pictures score high for any words, so a photo's score is its
 match with the words minus its match with words that say nothing ("a photo", "a picture", …). Only photos at
 **+0.015** and up count: on 1,500 real photos a search for "dog" kept the dogs, and a search for something
-that isn't there ("a giraffe") kept 3 photos instead of the whole library. Up to 1,000 such photos are then
-filtered by the query's other filters and the person's access in SQLite, and shown best match first (not
-grouped by date). Photos whose file name, place, album, camera, description or people match the words follow
-after them. When smart search can't be used the same request is the metadata search.
+that isn't there ("a giraffe") kept 3 photos instead of the whole library. Only the photos the query lets
+through are ranked: the person's own (or, in an album, the album's, a shared one too) with the query's other
+filters (year, person, place, kind) applied first in SQLite, then the best 1,000 of those shown best match
+first (not grouped by date). Ranking the whole install first and filtering after (before 0.21.0) let a big
+library push a small one's matches out of the 1,000: someone with 1,200 photos of dogs left another person's
+dog unfound, and the same happened to a year or an album asked for. Photos whose file name, place, album,
+camera, description or people match the words follow after them, with the same filters. When smart search
+can't be used the same request is the metadata search.
+
+Each vector in memory knows its photo's owner, and a photo deleted for good leaves the index at once (its
+faces leave the owner's face set too): memory doesn't keep what the catalog no longer has.
 
 **Other languages.** Settings → Search language → *Many languages* reads the words with a second text model
 that puts 50+ languages (Serbian, Croatian, German…) in the same place as CLIP's English: the photos' vectors
@@ -79,6 +86,30 @@ the photos checked are marked in `native_ml` (kind `duplicates`, with the settin
 checks the whole library again (groups kept come back). Photos already read when duplicates are switched on
 are checked in the background. With Immich the same page shows Immich's own duplicate detection
 (`GET /duplicates`, `POST /duplicates/resolve`).
+
+**A whole library at once.** A new photo is compared with the owner's other photos in memory (about 60 ms at
+100,000 photos). When a person has 1,000 photos or more waiting (moved in, duplicates switched on, the setting
+changed), the scan instead compares every pair of their photos once, in whole numbers (the int8 vectors), on
+half the cores, and gives up on a pair as soon as the numbers left can't bring it to the line
+(Cauchy–Schwarz); every pair found is checked against the full vectors before it is grouped, and the photos
+with nothing near are marked checked 500 at a time. It is exact: it groups the same photos as checking photo
+by photo (tested).
+
+Measured 2026-12-07 on this box (i5-10500T, 12 threads) with a synthetic library shaped like CLIP's (512
+numbers, two photos at random 0.44 alike, 1 % copies, 1 % bursts):
+`POCKET_DUP_BENCH=100000 go test -run TestDupBenchmark -v ./internal/library/native/`
+
+| 100,000 photos | Time | Pairs found |
+|---|---|---|
+| Photo by photo (before 0.21.0, one core) | 1 h 41 min (61 ms a photo) | all |
+| Every pair once (12 threads) | 77 s | 4,348 (all) |
+| Every pair once (6 threads, what the scan uses) | 92 s | 4,348 (all) |
+| Random-hyperplane index (LSH), 16 bits × 24 tables, one core | 30 s | 98.97 % |
+| LSH, 20 bits × 32 tables, one core | 47 s | 98.71 % |
+
+The index was tried and not kept: it misses about 1 in 100 pairs (copies that land on opposite sides of a
+plane in every table), and a photo it misses is never offered again. The index's memory is 52 MB at 100,000
+photos; the scan copies a person's part of it while it runs.
 
 ## Faces
 
