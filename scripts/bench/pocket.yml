@@ -1,0 +1,43 @@
+# Bench stack: Pocket Photos on its own library (native) + the ML add-on (OpenVINO, iGPU),
+# with the same limits as the live install (app 512 MB, add-on 2 GB). Only on 127.0.0.1.
+# Driven by pocket.sh; nothing here touches the live pocket-photos container or its data.
+name: photosbench-pocket
+services:
+  app:
+    image: ${POCKET_IMAGE:-pocket-photos:local}
+    container_name: photosbench-pocket-app
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 512m
+    ports:
+      - "127.0.0.1:${POCKET_PORT:-18461}:8080"
+    environment:
+      TZ: Europe/Sarajevo
+      LIBRARY_DRIVER: native
+      ADMIN_EMAIL: bench@bench.local
+      ADMIN_PASSWORD: benchbench-123
+      ADMIN_NAME: Bench
+      ML_URL: http://ml:3003
+      WATCH_DIR: ${WATCH_DIR:-}          # empty while setting up; /watch for the import
+      WATCH_AFTER: keep                  # the source is read-only and stays as it is
+      WATCH_INTERVAL: 10s
+      LOG_LEVEL: info
+    volumes:
+      - ${BENCH_DATA:?}:/data
+      - ${BENCH_SRC:?}:/watch/bench@bench.local:ro
+  ml:
+    image: ${POCKET_ML_IMAGE:-pocket-photos-ml:dev-openvino}
+    container_name: photosbench-pocket-ml
+    cap_drop: [ALL]
+    security_opt: [no-new-privileges:true]
+    mem_limit: 2g
+    environment:
+      ML_FEATURES: embed,faces           # smart search + faces; OCR off (Immich's OCR is off too)
+      ML_DEVICE: auto                    # the iGPU through OpenVINO for smart search
+      ML_MODEL_TTL: "300"
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "${RENDER_GID:?}"
+    volumes:
+      - ${ML_MODELS:?}:/cache
