@@ -8,6 +8,8 @@
 #   NO_ML=1 pocket.sh run SET   the same with smart search, faces and duplicates off and no add-on
 #   VARIANT=w APP_MEM=2g NATIVE_THUMBNAIL_WORKERS=3 … pocket.sh run SET
 #                            an extra run with more memory / workers (results in pocket-SET-w)
+#   pocket.sh idle SET       idle again without the watched folder (its 10 s re-scan of the whole set
+#                            is an import artefact): up, 10 min settle, 5 min sampled -> idle-clean.json
 #   pocket.sh wipe SET       delete the run's data (keeps results)
 #
 # SET is s18 or s100. Results go to $RESULTS/pocket-SET/.
@@ -99,6 +101,15 @@ case "$cmd" in
   wipe) compose down 2>/dev/null || true; rm -rf "$DATA"; log "removed $DATA" ;;
   latency) latency ;;
   disk) disk ;;
+  idle)
+    if [[ "$NO_ML" == 1 ]]; then compose up -d app; else compose up -d; fi
+    wait_app
+    t1=$(date +%s)
+    rm -f "$OUT/idle-clean.jsonl"
+    c=(photosbench-pocket-app photosbench-pocket-ml); [[ "$NO_ML" == 1 ]] && c=(photosbench-pocket-app)
+    timeout 900 python3 "$HERE/sample.py" "$OUT/idle-clean.jsonl" 2 "${c[@]}" || true
+    python3 "$HERE/idle_summary.py" "$OUT/idle-clean.jsonl" "$OUT/idle-clean.json" "$t1"
+    compose down ;;
   run)
     space_ok
     [[ -e "$DATA" ]] && { log "$DATA exists: wipe it first (pocket.sh wipe $SET)"; exit 1; }
@@ -139,7 +150,7 @@ json.dump({"system": "pocket", "set": "$SET", "t0": $t0, "expected_files": $expe
            "workers_env": {"metadata": "$NATIVE_METADATA_WORKERS", "thumbnail": "$NATIVE_THUMBNAIL_WORKERS", "video": "$NATIVE_VIDEO_WORKERS"}}, open(sys.argv[1], "w"), indent=1)
 EOF
     log "import started; polling"
-    python3 "$HERE/progress.py" pocket "$OUT/progress.jsonl" "$expected" "$DATA/data/pocket-photos.db" 10 "${LIMIT_S:-21600}" | tee "$OUT/milestones.txt"
+    python3 "$HERE/progress.py" pocket "$OUT/progress.jsonl" "$expected" "$DATA/data/pocket-photos.db" 10 "${LIMIT_S:-21600}" | tee "$OUT/milestones.txt" || true
     t_done=$(date +%s.%N)
     log "done; 10 minutes idle"
     sleep 600

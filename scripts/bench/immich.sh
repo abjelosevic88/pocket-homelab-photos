@@ -7,6 +7,8 @@
 #   immich.sh latency SET    the latency run again on a stack that is up (immich.sh up SET)
 #   immich.sh up SET | down SET
 #   NO_ML=1 immich.sh run SET   the same with machine learning off (smart search, faces, duplicates)
+#   immich.sh disk SET       disk use again (the stack must be up)
+#   immich.sh idle SET       idle again after a restart: up, 10 min settle, 5 min sampled -> idle-clean.json
 #   immich.sh wipe SET       delete the run's data (Postgres files belong to uid 999: removed from a container)
 #
 # Months and places for the latency run come from the Pocket run of the same set
@@ -97,6 +99,14 @@ case "$cmd" in
     [[ -d "$DATA" ]] && docker run --rm -v "$BENCH_ROOT:/b" alpine rm -rf "/b/immich-$SET"
     log "removed $DATA" ;;
   latency) latency ;;
+  disk) disk ;;
+  idle)
+    compose up -d "${SERVICES[@]}"; wait_up
+    t1=$(date +%s)
+    rm -f "$OUT/idle-clean.jsonl"
+    timeout 900 python3 "$HERE/sample.py" "$OUT/idle-clean.jsonl" 2 "${CONTAINERS[@]}" || true
+    python3 "$HERE/idle_summary.py" "$OUT/idle-clean.jsonl" "$OUT/idle-clean.json" "$t1"
+    compose down ;;
   run)
     space_ok
     [[ -e "$DATA" ]] && { log "$DATA exists: wipe it first (immich.sh wipe $SET)"; exit 1; }
@@ -130,7 +140,7 @@ json.dump({"system": "immich", "set": "$SET", "t0": $t0, "expected_files": $expe
            "ml_image": "$IMMICH_ML_IMAGE", "src": "$BENCH_SRC", "data": "$DATA", "library": "$lib"}, open(sys.argv[1], "w"), indent=1)
 EOF
     log "import started (library $lib); polling"
-    python3 "$HERE/progress.py" immich "$OUT/progress.jsonl" "$expected" "$URL" "$(cat "$OUT/apikey")" 10 "${LIMIT_S:-21600}" | tee "$OUT/milestones.txt"
+    python3 "$HERE/progress.py" immich "$OUT/progress.jsonl" "$expected" "$URL" "$(cat "$OUT/apikey")" 10 "${LIMIT_S:-21600}" | tee "$OUT/milestones.txt" || true
     t_done=$(date +%s.%N)
     log "done; 10 minutes idle"
     sleep 600

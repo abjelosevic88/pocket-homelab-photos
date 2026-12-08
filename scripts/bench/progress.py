@@ -17,7 +17,8 @@ Pocket (its SQLite, read-only):
              embed/faces/duplicates job left
 Immich (its Postgres through docker exec, and GET /api/jobs):
   ingested   library scan queue empty and EXPECTED assets in the catalog
-  browsable  ingested, metadata/thumbnail queues empty, every asset has a thumbnail file
+  browsable  ingested, metadata/thumbnail queues empty, every visible asset has a thumbnail file
+             (the hidden video half of a Live Photo gets none in Immich)
   processed  browsable and the video conversion queue empty
   ml_done    smart search, face detection, facial recognition, duplicate queues empty and every
              asset has its smart search vector and face detection done
@@ -98,7 +99,7 @@ def immich_poll(url, key):
 def immich_marks(r, expected):
     busy = lambda *names: sum(r["queues"].get(n, {}).get("active", 0) + r["queues"].get(n, {}).get("waiting", 0) for n in names)
     ingested = busy("library") == 0 and r["assets"] >= expected
-    browsable = ingested and busy("metadataExtraction", "thumbnailGeneration", "sidecar") == 0 and r["thumbs"] >= r["assets"]
+    browsable = ingested and busy("metadataExtraction", "thumbnailGeneration", "sidecar") == 0 and r["thumbs"] >= r["visible"]
     processed = browsable and busy("videoConversion") == 0
     ml_done = browsable if NO_ML else (browsable and busy("smartSearch", "faceDetection", "facialRecognition", "duplicateDetection") == 0
                and r["smart"] >= r["visible"] and r["faces_done"] >= r["visible"])

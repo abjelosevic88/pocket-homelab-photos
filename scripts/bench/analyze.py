@@ -28,6 +28,20 @@ def load_jsonl(p):
     return out
 
 
+def remark(progress, system, expected, no_ml):
+    """Recompute each poll's milestones from its counts with progress.py's current rules."""
+    os.environ["NO_ML"] = "1" if no_ml else ""
+    sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
+    import importlib
+    import progress as pr
+    importlib.reload(pr)
+    marks = pr.pocket_marks if system == "pocket" else pr.immich_marks
+    for r in progress:
+        if "r" in r:
+            r["m"] = marks(r["r"], expected)
+    return progress
+
+
 def milestones(progress, t0):
     """The time each milestone last became true (it is true at the end)."""
     out = {}
@@ -81,7 +95,8 @@ def main():
     d, out = sys.argv[1], sys.argv[2]
     meta = json.load(open(os.path.join(d, "meta.json")))
     samples = load_jsonl(os.path.join(d, "samples.jsonl"))
-    progress = load_jsonl(os.path.join(d, "progress.jsonl"))
+    progress = remark(load_jsonl(os.path.join(d, "progress.jsonl")), meta["system"], meta["expected_files"],
+                      meta.get("no_ml") == "1" or "NO_ML" in os.path.basename(d) or meta.get("set") == "s100")
     t0 = meta["t0"]
     ms = milestones(progress, t0)
     t_work = t0 + max(ms.get("ml_done", 0), ms.get("processed", 0))
