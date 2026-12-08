@@ -91,20 +91,65 @@ def cpu_seconds(samples, lo, hi):
 MB = 1024 * 1024
 
 
+def metadata_done(rows, system, expected, t0):
+    """When every file was in the catalog with its metadata read (dates, places)."""
+    for r in rows:
+        c = r["r"]
+        if system == "pocket":
+            ok = c["watch_done"] + c["watch_err"] >= expected and c["status"].get("new", 0) == 0
+        else:
+            ok = c["assets"] >= expected and c["metadata"] >= c["assets"]
+        if ok:
+            return round(r["t"] - t0, 1)
+    return None
+
+
+def counts(c, system):
+    if system == "pocket":
+        return {"total": c["assets"], "photos": c["photos"], "thumbs": c["thumbs"],
+                "embed": c["ml"].get("embed", 0), "faces": c["ml"].get("faces", 0)}
+    return {"total": c["visible"], "photos": c["visible"], "thumbs": c["thumbs"], "embed": c["smart"], "faces": c["faces_done"]}
+
+
+def rates(rows, system, t_from, t0):
+    """Throughput from t_from (every file in the catalog) to the last poll, and the times a whole
+    run would take at those rates (EXTRAPOLATED)."""
+    win = [r for r in rows if r["t"] >= t_from]
+    a, b = win[0], win[-1]
+    mins = (b["t"] - a["t"]) / 60
+    ca, cb = counts(a["r"], system), counts(b["r"], system)
+    out = {"window_min": round(mins, 1), "at_end": cb, "elapsed_at_end_s": round(b["t"] - t0)}
+    for k in ("thumbs", "embed", "faces"):
+        out[f"{k}_per_min"] = round((cb[k] - ca[k]) / mins, 1) if mins > 0 else None
+    def eta(k, total):
+        rate = out[f"{k}_per_min"]
+        left = max(0, total - cb[k])
+        return round(b["t"] - t0 + left / rate * 60) if rate else None
+    out["extrapolated_browsable_s"] = eta("thumbs", cb["total"])
+    e, f = eta("embed", cb["photos"]), eta("faces", cb["photos"])
+    out["extrapolated_ml_done_s"] = max(e, f) if e and f else None
+    return out
+
+
 def main():
     d, out = sys.argv[1], sys.argv[2]
     meta = json.load(open(os.path.join(d, "meta.json")))
     samples = load_jsonl(os.path.join(d, "samples.jsonl"))
     progress = remark(load_jsonl(os.path.join(d, "progress.jsonl")), meta["system"], meta["expected_files"],
-                      meta.get("no_ml") == "1" or "NO_ML" in os.path.basename(d) or meta.get("set") == "s100")
+                      meta.get("no_ml") == "1")
     t0 = meta["t0"]
     ms = milestones(progress, t0)
-    t_work = t0 + max(ms.get("ml_done", 0), ms.get("processed", 0))
+    rows = [r for r in progress if "r" in r]
+    partial = "ml_done" not in ms and "processed" not in ms
+    t_work = rows[-1]["t"] if partial and rows else t0 + max(ms.get("ml_done", 0), ms.get("processed", 0))
     t_done = meta.get("t_done", t_work)
     imp = sums(samples, t0, t_work)
     idle = sums(samples, t_done + 300, t_done + 600)
     base = sums(samples, t0 - 120, t0)
-    res = {"system": meta["system"], "set": meta["set"], "meta": meta, "milestones_s": ms}
+    res = {"system": meta["system"], "set": meta["set"], "meta": meta, "milestones_s": ms, "partial": partial}
+    res["catalog_with_metadata_s"] = metadata_done(rows, meta["system"], meta["expected_files"], t0)
+    if partial and "ingested" in ms:
+        res["partial_window"] = rates(rows, meta["system"], t0 + ms["ingested"], t0)
     if imp:
         pk = max(imp, key=lambda p: p["used"])
         res["peak_ram_mb"] = round(pk["used"] / MB)
@@ -130,7 +175,7 @@ def main():
             span = pts[-1]["t"] - pts[0]["t"]
             res[f"{name}_cpu_pct_of_one_core"] = round(100 * cpu / span, 2) if span > 0 else None
             res[f"{name}_window_s"] = round(span)
-    for f in ("disk.json", "latency.json"):
+    for f in ("disk.json", "latency.json", "idle-clean.json"):
         p = os.path.join(d, f)
         if os.path.exists(p):
             res[f[:-5]] = json.load(open(p))

@@ -23,6 +23,9 @@ Immich (its Postgres through docker exec, and GET /api/jobs):
   ml_done    smart search, face detection, facial recognition, duplicate queues empty and every
              asset has its smart search vector and face detection done
 A milestone counts once it has held for STABLE seconds (the ML catch-ups re-queue now and then).
+
+PARTIAL_S=N (environment): a partial run (S100). Once every file is in the catalog, poll N seconds
+more, then exit; the full times are extrapolated from the rates in that window (analyze.py).
 """
 import json
 import os
@@ -139,6 +142,10 @@ def main():
                 else:
                     since.pop(k, None)
             f.write(json.dumps({"t": round(t, 3), "r": r, "m": m}) + "\n")
+            partial = float(os.environ.get("PARTIAL_S") or 0)
+            if partial and "ingested" in reached and t - reached["ingested"] >= partial:
+                print(f"[{time.strftime('%H:%M:%S')}] partial run: {partial:.0f} s after ingest, stopping here", flush=True)
+                return
             if "ml_done" in reached and ("processed" in reached or os.environ.get("SKIP_VIDEO") == "1"):
                 return
             if t - t0 > limit:

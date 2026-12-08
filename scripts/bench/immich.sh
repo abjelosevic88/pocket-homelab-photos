@@ -142,8 +142,8 @@ EOF
     log "import started (library $lib); polling"
     python3 "$HERE/progress.py" immich "$OUT/progress.jsonl" "$expected" "$URL" "$(cat "$OUT/apikey")" 10 "${LIMIT_S:-21600}" | tee "$OUT/milestones.txt" || true
     t_done=$(date +%s.%N)
-    log "done; 10 minutes idle"
-    sleep 600
+    log "done; ${IDLE_S:-600} s idle"
+    sleep "${IDLE_S:-600}"
     t_idle_end=$(date +%s.%N)
     call GET /server/statistics >"$OUT/statistics.json" || true
     call GET /jobs >"$OUT/jobs-after.json" || true

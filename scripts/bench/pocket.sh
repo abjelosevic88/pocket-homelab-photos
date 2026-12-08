@@ -152,8 +152,8 @@ EOF
     log "import started; polling"
     python3 "$HERE/progress.py" pocket "$OUT/progress.jsonl" "$expected" "$DATA/data/pocket-photos.db" 10 "${LIMIT_S:-21600}" | tee "$OUT/milestones.txt" || true
     t_done=$(date +%s.%N)
-    log "done; 10 minutes idle"
-    sleep 600
+    log "done; ${IDLE_S:-600} s idle"
+    sleep "${IDLE_S:-600}"
     t_idle_end=$(date +%s.%N)
     login; api GET /api/v1/library/status >"$OUT/status-after.json"; api GET /api/v1/library/ml >"$OUT/ml-after.json"
     latency

@@ -7,8 +7,8 @@
 # Order and settings (2026-12-08 plan):
 #   pocket s18      as deployed: app 512 MB (1 metadata, 1 picture, 1 video worker), ML add-on on the iGPU
 #   immich s18      no limits, ML on the iGPU
-#   immich s100     ML off (NO_ML=1): S100 with ML would run past the time cap; ML is measured on S18
-#   pocket s100     ML off, app 2 GB with Immich's default job concurrency (5 metadata, 3 thumbnail, 1 video)
+#   immich s100     partial (PARTIAL_S=3600): catalog filled, 60 min of processing, latency, stop
+#   pocket s100     partial, app 2 GB with Immich's default job concurrency (5 metadata, 3 thumbnail, 1 video)
 #   pocket s18 (w)  if there is time: app 2 GB, same workers as above, ML on; not waiting for the
 #                   video queue (SKIP_VIDEO=1): browsable and ML done are what it is for
 set -uo pipefail
@@ -32,8 +32,10 @@ step() { # NAME CMD...
 }
 
 step immich-s18 env LIMIT_S=36000 "$HERE/immich.sh" run s18
-step immich-s100 env NO_ML=1 LIMIT_S=43200 "$HERE/immich.sh" run s100
-step pocket-s100-w env VARIANT=w NO_ML=1 APP_MEM=2g NATIVE_METADATA_WORKERS=5 NATIVE_THUMBNAIL_WORKERS=3 NATIVE_VIDEO_WORKERS=1 LIMIT_S=43200 "$HERE/pocket.sh" run s100
+# S100 is a partial run on both: every file into the catalog, then 60 min of processing, the
+# latency set at 100k, stop; full times are extrapolated from the rates (analyze.py)
+step immich-s100 env PARTIAL_S=3600 IDLE_S=0 LIMIT_S=21600 "$HERE/immich.sh" run s100
+step pocket-s100-w env PARTIAL_S=3600 IDLE_S=0 VARIANT=w APP_MEM=2g NATIVE_METADATA_WORKERS=5 NATIVE_THUMBNAIL_WORKERS=3 NATIVE_VIDEO_WORKERS=1 LIMIT_S=21600 "$HERE/pocket.sh" run s100
 if [[ "$(date +%H)" -lt 9 || -n "${FORCE_W:-}" ]]; then
   step pocket-s18-w env SKIP_VIDEO=1 VARIANT=w APP_MEM=2g NATIVE_METADATA_WORKERS=5 NATIVE_THUMBNAIL_WORKERS=3 NATIVE_VIDEO_WORKERS=1 LIMIT_S=21600 "$HERE/pocket.sh" run s18
 else

@@ -45,6 +45,8 @@ def main():
             ("Idle RAM, all containers (docker stats \"used\")", lambda r: f"{r.get('idle_ram_mb', '–')} MB"),
             ("Idle RAM, anonymous only", lambda r: f"{r.get('idle_anon_mb', '–')} MB"),
             ("Idle CPU (% of one core)", lambda r: f"{r.get('idle_cpu_pct_of_one_core', '–')} %"),
+            ("Idle RAM after a restart (\"used\" / anonymous)", lambda r: f"{r.get('idle-clean', {}).get('used_mb', '–')} / {r.get('idle-clean', {}).get('anon_mb', '–')} MB"),
+            ("Idle CPU after a restart", lambda r: f"{r.get('idle-clean', {}).get('cpu_pct_of_one_core', '–')} %"),
             ("Peak RAM during import (sum, \"used\")", lambda r: f"{r.get('peak_ram_mb', '–')} MB"),
             ("Peak RAM, anonymous only", lambda r: f"{r.get('peak_anon_mb', '–')} MB"),
             ("Peak swap in use", lambda r: f"{r.get('peak_swap_mb', '–')} MB"),
