@@ -6,6 +6,7 @@
 #                            latency, disk; then stop the stack
 #   immich.sh latency SET    the latency run again on a stack that is up (immich.sh up SET)
 #   immich.sh up SET | down SET
+#   NO_ML=1 immich.sh run SET   the same with machine learning off (smart search, faces, duplicates)
 #   immich.sh wipe SET       delete the run's data (Postgres files belong to uid 999: removed from a container)
 #
 # Months and places for the latency run come from the Pocket run of the same set
@@ -20,6 +21,10 @@ OUT="$RESULTS/immich-$SET"
 URL="http://127.0.0.1:$IMMICH_PORT"
 ADMIN_EMAIL=bench@bench.local
 CONTAINERS=(photosbench-immich-server photosbench-immich-ml photosbench-immich-db photosbench-immich-redis)
+SERVICES=(immich-server immich-machine-learning redis database)
+# NO_ML=1: machine learning switched off (Immich's setting) and its container not started
+if [[ "${NO_ML:-}" == 1 ]]; then CONTAINERS=(photosbench-immich-server photosbench-immich-db photosbench-immich-redis); SERVICES=(immich-server redis database); fi
+export NO_ML
 compose() { docker compose -f "$HERE/immich.yml" "$@"; }
 j() { python3 -c "import json,sys;v=json.load(sys.stdin);print($1)"; }
 call() { local m="$1" p="$2"; shift 2; curl -fsS -X "$m" -H 'Content-Type: application/json' -H "x-api-key: $(cat "$OUT/apikey")" "$@" "$URL/api$p"; }
@@ -74,11 +79,11 @@ latency() {
   cities="${CITIES:-$(cat "$RESULTS/pocket-$SET/cities.txt" 2>/dev/null || true)}"
   call GET /search/cities >"$OUT/cities-immich.json" || true
   log "latency: months $months; places $cities"
-  python3 "$HERE/latency.py" immich "$URL" "$OUT/latency.json" --key "$(cat "$OUT/apikey")" --bearer "$tok" --months "$months" --cities "$cities"
+  python3 "$HERE/latency.py" immich "$URL" "$OUT/latency.json" --key "$(cat "$OUT/apikey")" --bearer "$tok" --months "$months" --cities "$cities" ${NO_ML:+--no-smart}
 }
 
 case "$cmd" in
-  up) models; compose up -d; wait_up ;;
+  up) models; compose up -d "${SERVICES[@]}"; wait_up ;;
   down) sampler_stop || true; compose down ;;
   wipe)
     compose down 2>/dev/null || true
@@ -91,17 +96,18 @@ case "$cmd" in
     mkdir -p "$DATA/upload" "$DATA/postgres" "$OUT"
     expected=$(expected_files); log "set $SET: $expected media files in $BENCH_SRC"
     models
-    compose up -d; wait_up
+    compose up -d "${SERVICES[@]}"; wait_up
     # admin, API key, settings: the same CLIP model as Pocket (ViT-B/32), OCR off, the rest Immich's defaults
     curl -fsS -H 'Content-Type: application/json' -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$BENCH_PASS\",\"name\":\"Bench\"}" "$URL/api/auth/admin-sign-up" >/dev/null
     tok=$(curl -fsS -H 'Content-Type: application/json' -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$BENCH_PASS\"}" "$URL/api/auth/login" | j 'v["accessToken"]')
     curl -fsS -H 'Content-Type: application/json' -H "Authorization: Bearer $tok" -d '{"name":"bench","permissions":["all"]}' "$URL/api/api-keys" | j 'v["secret"]' >"$OUT/apikey"
     call GET /system-config | python3 -c '
-import json, sys
+import json, os, sys
 c = json.load(sys.stdin)
 c["machineLearning"]["clip"]["modelName"] = "ViT-B-32__openai"
 if "ocr" in c["machineLearning"]: c["machineLearning"]["ocr"]["enabled"] = False
 c["newVersionCheck"]["enabled"] = False
+if os.environ.get("NO_ML") == "1": c["machineLearning"]["enabled"] = False
 print(json.dumps(c))' >"$OUT/system-config.json"
     call PUT /system-config --data-binary @"$OUT/system-config.json" >/dev/null
     uid=$(call GET /users/me | j 'v["id"]')

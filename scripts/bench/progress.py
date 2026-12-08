@@ -24,6 +24,7 @@ Immich (its Postgres through docker exec, and GET /api/jobs):
 A milestone counts once it has held for STABLE seconds (the ML catch-ups re-queue now and then).
 """
 import json
+import os
 import sqlite3
 import subprocess
 import sys
@@ -31,6 +32,7 @@ import time
 import urllib.request
 
 STABLE = 60
+NO_ML = os.environ.get("NO_ML") == "1"  # ML switched off for this run: "ML done" is not waited for
 
 
 def pocket_poll(db):
@@ -60,7 +62,7 @@ def pocket_marks(r, expected):
     ingested = r["watch_done"] + r["watch_err"] >= expected
     browsable = ingested and left("metadata", "thumbnail") == 0 and r["no_thumb_ok"] == 0
     processed = browsable and left("video") == 0
-    ml_done = (browsable and left("embed", "faces", "duplicates") == 0
+    ml_done = browsable if NO_ML else (browsable and left("embed", "faces", "duplicates") == 0
                and r["ml"].get("embed", 0) >= r["photos"] and r["ml"].get("faces", 0) >= r["photos"])
     return {"ingested": ingested, "browsable": browsable, "processed": processed, "ml_done": ml_done}
 
@@ -98,7 +100,7 @@ def immich_marks(r, expected):
     ingested = busy("library") == 0 and r["assets"] >= expected
     browsable = ingested and busy("metadataExtraction", "thumbnailGeneration", "sidecar") == 0 and r["thumbs"] >= r["assets"]
     processed = browsable and busy("videoConversion") == 0
-    ml_done = (browsable and busy("smartSearch", "faceDetection", "facialRecognition", "duplicateDetection") == 0
+    ml_done = browsable if NO_ML else (browsable and busy("smartSearch", "faceDetection", "facialRecognition", "duplicateDetection") == 0
                and r["smart"] >= r["visible"] and r["faces_done"] >= r["visible"])
     return {"ingested": ingested, "browsable": browsable, "processed": processed, "ml_done": ml_done}
 

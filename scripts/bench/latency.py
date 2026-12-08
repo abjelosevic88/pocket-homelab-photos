@@ -148,6 +148,7 @@ def main():
     ap.add_argument("--warm", type=int, default=20)
     ap.add_argument("--months", default="")
     ap.add_argument("--cities", default="")
+    ap.add_argument("--no-smart", action="store_true", help="ML was off: no smart search question")
     a = ap.parse_args()
     months = [m for m in a.months.split(",") if m]
     cities = [c for c in a.cities.split(",") if c]
@@ -161,6 +162,8 @@ def main():
         buckets = {b["timeBucket"][:7]: b["timeBucket"] for b in json.loads(raw)}
         qs = immich_questions(months, cities, buckets)
         auths = {"api_key": {"x-api-key": a.key}, "session_bearer": {"Authorization": "Bearer " + a.bearer}}
+    if a.no_smart:
+        qs.pop("smart", None)
     for name, h in auths.items():
         print(f"{a.system} / {name}", flush=True)
         res["auth"][name] = run(Client(a.base, h), qs, a.n, a.warm)

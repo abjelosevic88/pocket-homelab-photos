@@ -5,6 +5,7 @@
 #                            and ML done, 10 min idle, latency, disk; then stop the stack
 #   pocket.sh latency SET    the latency run again on a stack that is up (pocket.sh up SET)
 #   pocket.sh up SET | down SET
+#   NO_ML=1 pocket.sh run SET   the same with smart search, faces and duplicates off and no add-on
 #   pocket.sh wipe SET       delete the run's data (keeps results)
 #
 # SET is s18 or s100. Results go to $RESULTS/pocket-SET/.
@@ -32,7 +33,11 @@ expected_files() {
   find "$BENCH_SRC" -type f \( -iname '*.jpg' -o -iname '*.jpeg' -o -iname '*.heic' -o -iname '*.png' -o -iname '*.gif' \
     -o -iname '*.webp' -o -iname '*.mov' -o -iname '*.mp4' -o -iname '*.m4v' \) -not -path '*/.*' | wc -l
 }
-sampler_start() { python3 "$HERE/sample.py" "$OUT/samples.jsonl" 2 photosbench-pocket-app photosbench-pocket-ml & echo $! >"$OUT/sampler.pid"; }
+export NO_ML="${NO_ML:-}"
+sampler_start() {
+  local c=(photosbench-pocket-app photosbench-pocket-ml); [[ "$NO_ML" == 1 ]] && c=(photosbench-pocket-app)
+  python3 "$HERE/sample.py" "$OUT/samples.jsonl" 2 "${c[@]}" & echo $! >"$OUT/sampler.pid"
+}
 sampler_stop() { [[ -f "$OUT/sampler.pid" ]] && kill "$(cat "$OUT/sampler.pid")" 2>/dev/null; rm -f "$OUT/sampler.pid"; }
 
 disk() {
@@ -78,7 +83,7 @@ EOF
   echo "$months" >"$OUT/months.txt"; echo "$cities" >"$OUT/cities.txt"
   log "latency: months $months; places $cities"
   python3 "$HERE/latency.py" pocket "$URL" "$OUT/latency.json" --token "$token" \
-    --cookie "$(awk '$6=="pphotos_session"{print $7}' "$JAR")" --months "${MONTHS:-$months}" --cities "${CITIES:-$cities}"
+    --cookie "$(awk '$6=="pphotos_session"{print $7}' "$JAR")" --months "${MONTHS:-$months}" --cities "${CITIES:-$cities}" ${NO_ML:+--no-smart}
 }
 
 case "$cmd" in
@@ -92,8 +97,9 @@ case "$cmd" in
     mkdir -p "$DATA/data" "$OUT"
     expected=$(expected_files); log "set $SET: $expected media files in $BENCH_SRC"
     # 1. the add-on first, so its models are fetched and loaded before the clock starts
-    compose up -d ml
-    for i in $(seq 1 120); do
+    [[ "$NO_ML" == 1 ]] || compose up -d ml
+    [[ "$NO_ML" == 1 ]] && st=ready && h='{"off": true}'
+    [[ "$NO_ML" == 1 ]] || for i in $(seq 1 120); do
       h=$(ml_health 2>/dev/null || true)
       st=$(python3 -c 'import json,sys
 try: f=json.loads(sys.argv[1])["features"]
@@ -108,7 +114,8 @@ print("failed" if "failed" in s else "ready" if all(x in ("ready","off") for x i
     log "add-on: $h"; echo "$h" >"$OUT/ml-health.json"
     # 2. the app without the watched folder: admin, OCR off
     compose up -d app; wait_app; login
-    api PUT /api/v1/library/ml -d '{"smart_search":true,"faces":true,"ocr":false,"duplicates":true}' >/dev/null
+    if [[ "$NO_ML" == 1 ]]; then sw=false; else sw=true; fi
+    api PUT /api/v1/library/ml -d "{\"smart_search\":$sw,\"faces\":$sw,\"ocr\":false,\"duplicates\":$sw}" >/dev/null
     api GET /api/v1/library/ml >"$OUT/ml-settings.json"
     api GET /api/v1/library/status >"$OUT/status-before.json"
     # 3. idle baseline of the empty stack (2 min), then the import: the app again with WATCH_DIR
