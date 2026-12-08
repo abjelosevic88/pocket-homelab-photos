@@ -899,29 +899,34 @@ func (l *Lib) readAlbum(ctx context.Context, id string, members bool) (*library.
 	return &al, nil
 }
 
+// Albums lists the person's albums and those shared with them, in one query
+// (not one per album): counts and dates of what isn't in the trash, and the
+// newest photo as the cover when none was chosen.
 func (l *Lib) Albums(ctx context.Context) ([]library.Album, error) {
-	rows, err := l.s.r.QueryContext(ctx, `SELECT id FROM native_albums al WHERE al.owner_id=? OR EXISTS
-		(SELECT 1 FROM native_album_members m WHERE m.album_id=al.id AND m.user_id=?) ORDER BY al.updated_at DESC`, l.u.ID, l.u.ID)
+	rows, err := l.s.r.QueryContext(ctx, `WITH vis AS (SELECT al.id FROM native_albums al WHERE al.owner_id=? OR EXISTS
+			(SELECT 1 FROM native_album_members m WHERE m.album_id=al.id AND m.user_id=?)),
+		st AS (SELECT aa.album_id, COUNT(1) n, MIN(a.sort_at) lo, MAX(a.sort_at) hi FROM native_album_assets aa
+			JOIN native_assets a ON a.id=aa.asset_id WHERE aa.album_id IN (SELECT id FROM vis) AND a.trashed_at IS NULL GROUP BY aa.album_id)
+		SELECT al.id, al.name, al.description, COALESCE(al.cover_id, (SELECT a.id FROM native_album_assets aa JOIN native_assets a ON a.id=aa.asset_id
+			WHERE aa.album_id=al.id AND a.trashed_at IS NULL ORDER BY a.sort_at DESC LIMIT 1), ''),
+			COALESCE(st.n, 0), st.lo, st.hi, EXISTS (SELECT 1 FROM native_album_members m WHERE m.album_id=al.id)
+		FROM native_albums al JOIN vis ON vis.id=al.id LEFT JOIN st ON st.album_id=al.id
+		ORDER BY al.updated_at DESC`, l.u.ID, l.u.ID)
 	if err != nil {
 		return nil, err
 	}
-	var ids []string
-	for rows.Next() {
-		var id string
-		if rows.Scan(&id) == nil {
-			ids = append(ids, id)
-		}
-	}
-	rows.Close()
+	defer rows.Close()
 	out := []library.Album{}
-	for _, id := range ids {
-		al, err := l.readAlbum(ctx, id, false)
-		if err != nil {
+	for rows.Next() {
+		var al library.Album
+		var start, end sql.NullString
+		if err := rows.Scan(&al.ID, &al.Name, &al.Description, &al.CoverID, &al.Count, &start, &end, &al.Shared); err != nil {
 			return nil, err
 		}
-		out = append(out, *al)
+		al.Start, al.End = start.String, end.String
+		out = append(out, al)
 	}
-	return out, nil
+	return out, rows.Err()
 }
 
 func (l *Lib) Album(ctx context.Context, id string) (*library.Album, error) {

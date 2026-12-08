@@ -78,6 +78,9 @@ type Service struct {
 	tz    *time.Location
 	tools tools
 
+	zscaleOnce sync.Once // whether ffmpeg can tone-map HDR (render.go), asked once
+	zscale     bool
+
 	wakeMu  sync.Mutex
 	wakeCh  chan struct{}
 	ingest  sync.Mutex // new originals are written one at a time per process

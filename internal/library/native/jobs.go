@@ -13,6 +13,7 @@ import (
 	"math"
 	"os"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -569,17 +570,10 @@ func (s *Service) extractMotion(ctx context.Context, a *row, x exifData) error {
 		return err
 	}
 	defer f.Close()
-	start, end := int64(-1), a.Size
-	if a.Mime == "image/jpeg" {
-		if x != nil {
-			if off, ok := x.num("MicroVideoOffset"); ok && off > 16 && int64(off) < a.Size {
-				start = a.Size - int64(off)
-			}
-		}
-		if start < 0 {
-			start = findMP4(f, a.Size)
-		}
-	} else {
+	start, end := motionByXMP(x, a.Size)
+	if start < 0 && a.Mime == "image/jpeg" {
+		start, end = findMP4(f, a.Size), a.Size
+	} else if start < 0 {
 		start, end = findBox(f, a.Size, "mpvd")
 	}
 	if start <= 0 || end-start < 1024 {
@@ -646,6 +640,61 @@ func (s *Service) extractMotion(ctx context.Context, a *row, x exifData) error {
 		return err
 	}
 	return tx.Commit()
+}
+
+// motionByXMP is where the video of a motion photo is, by what its XMP says:
+// Google's Motion Photo format (Camera:MotionPhoto with a Container:Directory
+// of the items after the picture: Pixel, recent Samsung and others, JPEG or
+// HEIC) or the older MicroVideo (GCamera:MicroVideoOffset, bytes from the
+// end). -1 when it says nothing; what is there is still checked to be an MP4.
+func motionByXMP(x exifData, size int64) (start, end int64) {
+	if x == nil {
+		return -1, -1
+	}
+	sem, lens, pads := x.list("DirectoryItemSemantic"), x.list("DirectoryItemLength"), x.list("DirectoryItemPadding")
+	mimes := x.list("DirectoryItemMime")
+	for i, s := range sem {
+		if !strings.EqualFold(s, "MotionPhoto") || i >= len(lens) {
+			continue
+		}
+		if i < len(mimes) && mimes[i] != "" && !strings.HasPrefix(mimes[i], "video/") {
+			continue
+		}
+		// the items are one after the other at the end of the file, each
+		// followed by its padding: the video starts what is after the items before it
+		start, end = size, size
+		for j := len(sem) - 1; j >= i; j-- {
+			if j >= len(lens) {
+				return -1, -1
+			}
+			n, err1 := strconv.ParseInt(lens[j], 10, 64)
+			var pad int64
+			if j < len(pads) && pads[j] != "" {
+				var err error
+				if pad, err = strconv.ParseInt(pads[j], 10, 64); err != nil {
+					pad = -1
+				}
+			}
+			if err1 != nil || n <= 0 || pad < 0 {
+				return -1, -1
+			}
+			if j > i {
+				start -= n + pad
+				end = start
+			} else {
+				end -= pad
+				start = end - n
+			}
+		}
+		if start > 0 && start < end {
+			return start, end
+		}
+		return -1, -1
+	}
+	if off, ok := x.num("MicroVideoOffset"); ok && off > 16 && int64(off) < size {
+		return size - int64(off), size
+	}
+	return -1, -1
 }
 
 // findMP4 finds an MP4 appended after a JPEG: an ftyp box after the picture's
@@ -770,14 +819,41 @@ func (s *Service) doVideo(ctx context.Context, a *row) error {
 		return err
 	}
 	enc := ""
-	if !p.playable() {
+	switch plan := p.videoPlan(); {
+	case plan == "":
+		if a.Encoded != "" {
+			_ = os.Remove(s.abs(a.Encoded)) // made under older rules: the original plays as it is
+		}
+	case a.Encoded != "" && s.copyFits(ctx, p, a.Encoded):
+		enc = a.Encoded // the copy made before still does (the job ran again)
+	case plan == "remux":
 		enc = encodedPath(a.Owner, a.ID)
-		if err := s.transcode(ctx, s.abs(a.Path), s.abs(enc)); err != nil {
+		if err := s.remux(ctx, p, s.abs(a.Path), s.abs(enc)); err != nil {
 			return err
+		}
+	default:
+		enc = encodedPath(a.Owner, a.ID)
+		if err := s.transcode(ctx, p, s.abs(a.Path), s.abs(enc)); err != nil {
+			return err
+		}
+		if a.Encoded != "" && a.ThumbAt != "" && s.toneMap(p) != "" {
+			// an HDR video's washed-out copy made again: its pictures were washed out too
+			_ = s.enqueue(ctx, jobThumbnail, a.ID)
 		}
 	}
 	_, err = s.w.ExecContext(ctx, `UPDATE native_assets SET encoded=?, video_codec=?, video_at=? WHERE id=?`, enc, p.Codec, s.stamp(), a.ID)
 	return err
+}
+
+// copyFits says whether a playable copy made before is still right for the
+// video: it plays, and an HDR video's copy was tone-mapped (tagged BT.709;
+// copies made before 0.23.0 weren't and look washed out).
+func (s *Service) copyFits(ctx context.Context, src *probe, rel string) bool {
+	c, err := s.probe(ctx, s.abs(rel))
+	if err != nil || !c.playable() {
+		return false
+	}
+	return !src.hdr() || c.Transfer == "bt709" || s.toneMap(src) == ""
 }
 
 // CatchUp queues what is missing ("scan missing"): metadata never read,

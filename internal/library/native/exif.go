@@ -34,7 +34,7 @@ func newExifTool(bin string, tz *time.Location) *exifTool { return &exifTool{bin
 var exifTags = []string{"-DateTimeOriginal", "-SubSecDateTimeOriginal", "-OffsetTimeOriginal", "-OffsetTime", "-CreateDate", "-CreationDate",
 	"-ModifyDate", "-GPSLatitude", "-GPSLongitude", "-Make", "-Model", "-LensModel", "-FNumber", "-ExposureTime", "-ISO", "-FocalLength",
 	"-ImageWidth", "-ImageHeight", "-ExifImageWidth", "-ExifImageHeight", "-Orientation", "-Rotation", "-Duration", "-ContentIdentifier",
-	"-MotionPhoto", "-MicroVideo", "-MicroVideoOffset", "-ImageDescription", "-Description", "-Caption-Abstract", "-Rating",
+	"-MotionPhoto", "-MicroVideo", "-MicroVideoOffset", "-DirectoryItemSemantic", "-DirectoryItemMime", "-DirectoryItemLength", "-DirectoryItemPadding", "-ImageDescription", "-Description", "-Caption-Abstract", "-Rating",
 	"-MIMEType", "-CompressorID", "-VideoCodec"}
 
 // exifData is exiftool's answer for one file (-n: numbers as numbers).
@@ -66,6 +66,29 @@ func (e exifData) num(keys ...string) (float64, bool) {
 		}
 	}
 	return 0, false
+}
+
+// list is a tag exiftool gives as a list (one value or several).
+func (e exifData) list(key string) []string {
+	var out []string
+	add := func(v any) {
+		switch v := v.(type) {
+		case string:
+			out = append(out, strings.TrimSpace(v))
+		case float64:
+			out = append(out, strconv.FormatFloat(v, 'f', -1, 64))
+		}
+	}
+	switch v := e[key].(type) {
+	case []any:
+		for _, x := range v {
+			add(x)
+		}
+	case nil:
+	default:
+		add(v)
+	}
+	return out
 }
 
 // Read asks exiftool about one file.

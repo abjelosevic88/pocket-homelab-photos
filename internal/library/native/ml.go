@@ -55,7 +55,7 @@ type MLSwitches struct {
 
 	SearchLanguage string  `json:"search_language,omitempty"` // english (default) | multilingual
 	SearchCutoff   float64 `json:"search_cutoff,omitempty"`   // smart search keeps photos scoring this much and up (smartFloor)
-	FaceMatch      float64 `json:"face_match,omitempty"`      // how alike two faces are to be the same person (faceMatch)
+	FaceMatch      float64 `json:"face_match,omitempty"`      // how alike a face is to a person's faces taken together (centroid) to go on them, and unknown faces to each other (faceMatch)
 	FaceMinGroup   int     `json:"face_min_group,omitempty"`  // alike unknown faces that make a new person (faceMinGroup)
 	DuplicateMatch float64 `json:"duplicate_match,omitempty"` // how alike two photos are to be duplicates (dupMatch)
 }

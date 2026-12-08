@@ -7,9 +7,9 @@ package native
 //     aren't kept) are read again by the add-on, box by box: that makes a
 //     reference for every person moved in, in this library's own model;
 //   - every other face the add-on finds is new: it goes to the person whose
-//     faces it is closest to, when close enough, else it waits with the
-//     other unknown faces until three or more are alike, which makes a new
-//     (unnamed) person.
+//     faces, taken together (their centroid), it is closest to, when close
+//     enough, else it waits with the other unknown faces until three or more
+//     are alike, which makes a new (unnamed) person.
 //
 // New faces found while the moved-in references are still being read wait
 // (pending) and are matched once the references are there, so they land on
@@ -23,6 +23,7 @@ import (
 	"fmt"
 	"image"
 	"image/jpeg"
+	"math"
 	"os"
 	"path/filepath"
 	"strings"
@@ -34,15 +35,19 @@ import (
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/mlclient"
 )
 
-// Face matching (cosine similarity of unit vectors). Measured on the owner's
-// library (866 faces of 16 people Immich had grouped, 2026-12-07): at 0.45 a
-// held-out face of a named person went to the right person 57 times out of 61
-// and to a wrong one never; 3 of 663 faces of other people were pulled onto a
-// named person. See docs/ml.md.
+// Face matching (cosine similarity of unit vectors). A new face is compared
+// with each person's centroid (faceMatcher), unknown faces with each other.
+// Measured on the owner's library (1,204 faces of 85 people Immich had grouped,
+// 4 named, 2026-12-08; TestRealFaceMatchCalibration): with the named people
+// moved in and the other 738 faces coming one by one, at 0.45 a held-out face
+// of a named person went to the right person 211 times out of 230 and to a
+// wrong one never, and 9 of 413 faces of other people ended on a named person
+// (61 with the closest single face at 0.45, which let people drift). See
+// docs/ml.md.
 // Both numbers can be changed in Settings (MLSwitches.FaceMatch, FaceMinGroup);
-// unknown faces are grouped into a new person at the same closeness.
+// unknown faces are grouped into a new person at the same number, face to face.
 const (
-	faceMatch    = 0.45 // a new face joins the person it is this close to
+	faceMatch    = 0.45 // a new face joins the person whose centroid it is this close to
 	faceMinGroup = 3    // a new person needs this many alike faces
 	faceSameBox  = 0.4  // a found face over a known box (IoU) is that face
 )
@@ -59,6 +64,7 @@ type faceCache struct {
 	mu    sync.Mutex
 	model map[int64]string
 	set   map[int64][]faceVec
+	reads uint64 // times a set was read from the database (a faceMatcher made before is out of date)
 }
 
 // facesChanged drops an owner's faces from memory (people merged, faces moved in).
@@ -70,15 +76,22 @@ func (s *Service) facesChanged(owner int64) {
 
 // faceSet reads an owner's faces with vectors of a model (once; kept current by the faces job).
 func (s *Service) faceSet(ctx context.Context, owner int64, model string) ([]faceVec, error) {
+	list, _, err := s.faceSetRead(ctx, owner, model)
+	return list, err
+}
+
+// faceSetRead is faceSet with the number of reads from the database so far:
+// when it changes, faces were moved or people merged since.
+func (s *Service) faceSetRead(ctx context.Context, owner int64, model string) ([]faceVec, uint64, error) {
 	s.faces.mu.Lock()
 	defer s.faces.mu.Unlock()
 	if v, ok := s.faces.set[owner]; ok && s.faces.model[owner] == model {
-		return v, nil
+		return v, s.faces.reads, nil
 	}
 	rows, err := s.r.QueryContext(ctx, `SELECT f.id, COALESCE(f.person_id,''), f.embedding, f.pending, f.manual FROM native_faces f JOIN native_assets a ON a.id=f.asset_id
 		WHERE a.owner_id=? AND f.embedding IS NOT NULL AND f.model=?`, owner, model)
 	if err != nil {
-		return nil, err
+		return nil, 0, err
 	}
 	defer rows.Close()
 	var out []faceVec
@@ -86,16 +99,20 @@ func (s *Service) faceSet(ctx context.Context, owner int64, model string) ([]fac
 		var f faceVec
 		var b []byte
 		if err := rows.Scan(&f.id, &f.person, &b, &f.pending, &f.manual); err != nil {
-			return nil, err
+			return nil, 0, err
 		}
 		f.vec = unpackVec(b)
 		out = append(out, f)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, 0, err
 	}
 	if s.faces.set == nil {
 		s.faces.set, s.faces.model = map[int64][]faceVec{}, map[int64]string{}
 	}
 	s.faces.set[owner], s.faces.model[owner] = out, model
-	return out, rows.Err()
+	s.faces.reads++
+	return out, s.faces.reads, nil
 }
 
 // faceUpdate changes one face in memory (the faces job is the only writer of new vectors).
@@ -261,42 +278,34 @@ func (s *Service) assignPending(ctx context.Context, owner int64, model string) 
 	return s.assignFaces(ctx, owner, model, pending)
 }
 
-// assignFaces puts new faces on people: the closest person when close
-// enough; else a new person once enough unknown faces are alike.
+// assignFaces puts new faces on people: the person whose faces, taken
+// together, the face is closest to, when close enough; else a new person once
+// enough unknown faces are alike.
 func (s *Service) assignFaces(ctx context.Context, owner int64, model string, faces []faceVec) error {
 	sw := s.MLSwitchesNow()
-	match := float32(sw.FaceMatch)
+	var m *faceMatcher
+	var read uint64
 	for _, f := range faces {
-		list, err := s.faceSet(ctx, owner, model)
+		list, r, err := s.faceSetRead(ctx, owner, model)
 		if err != nil {
 			return err
+		}
+		if m == nil || r != read {
+			m, read = newFaceMatcher(list, sw), r // faces moved or people merged meanwhile: from the set as it is now
 		}
 		if taken(list, f.id) {
 			continue // put on someone earlier in this pass (with a group of its own)
 		}
-		best, bestSim := "", match
-		for _, o := range list {
-			if o.person == "" || o.id == f.id {
-				continue
-			}
-			if sim := dot(f.vec, o.vec); sim >= bestSim {
-				best, bestSim = o.person, sim
-			}
-		}
-		if best != "" {
+		if best := m.closest(f.vec); best != "" {
 			if err := s.setFacePerson(ctx, owner, []faceVec{f}, best); err != nil {
 				return err
 			}
+			m.add(best, f.vec)
 			continue
 		}
 		// nobody yet: alike unknown faces make a new person
-		group := []faceVec{f}
-		for _, o := range list {
-			if o.person == "" && !o.pending && !o.manual && o.id != f.id && dot(f.vec, o.vec) >= match {
-				group = append(group, o)
-			}
-		}
-		if len(group) < sw.FaceMinGroup {
+		group := m.alike(f, list)
+		if len(group) < m.minGroup {
 			if f.pending {
 				if _, err := s.w.ExecContext(ctx, `UPDATE native_faces SET pending=0 WHERE id=?`, f.id); err != nil {
 					return err
@@ -314,8 +323,85 @@ func (s *Service) assignFaces(ctx context.Context, owner int64, model string, fa
 		if err := s.setFacePerson(ctx, owner, group, pid); err != nil {
 			return err
 		}
+		for _, g := range group {
+			m.add(pid, g.vec)
+		}
 	}
 	return nil
+}
+
+// faceMatcher holds, for one pass of assignFaces, each person's centroid: the
+// sum of their faces' unit vectors (faces put on someone by hand count, faces
+// still waiting don't). A new face is compared with that sum made unit length,
+// so a person is one direction rather than their nearest face: matching the
+// nearest face let a person drift, as each new face only had to be near one of
+// theirs. It is made from the face set at the start of a pass and kept up to
+// date as the pass puts faces on people; faces moved by hand or people merged
+// go through facesChanged, and the set read again makes a new one.
+type faceMatcher struct {
+	match    float32 // a face joins the closest person when this close to their centroid
+	group    float32 // unknown faces this close to a face make a new person with it
+	minGroup int
+	people   map[string]*centroid
+}
+
+type centroid struct {
+	sum  []float32
+	norm float32 // |sum|
+}
+
+func newFaceMatcher(list []faceVec, sw MLSwitches) *faceMatcher {
+	m := &faceMatcher{match: float32(sw.FaceMatch), group: float32(sw.FaceMatch), minGroup: sw.FaceMinGroup, people: map[string]*centroid{}}
+	for _, f := range list {
+		if f.person != "" && !f.pending {
+			m.add(f.person, f.vec)
+		}
+	}
+	return m
+}
+
+// add counts a face's vector on a person.
+func (m *faceMatcher) add(person string, v []float32) {
+	c := m.people[person]
+	if c == nil {
+		c = &centroid{sum: make([]float32, len(v))}
+		m.people[person] = c
+	}
+	var n float64
+	for i := range c.sum {
+		if i < len(v) {
+			c.sum[i] += v[i]
+		}
+		n += float64(c.sum[i]) * float64(c.sum[i])
+	}
+	c.norm = float32(math.Sqrt(n))
+}
+
+// closest is the person whose centroid the vector is closest to, when it is
+// at least the match score; else "".
+func (m *faceMatcher) closest(v []float32) string {
+	best, bestSim := "", m.match
+	for p, c := range m.people {
+		if c.norm == 0 {
+			continue
+		}
+		if sim := dot(v, c.sum) / c.norm; sim >= bestSim {
+			best, bestSim = p, sim
+		}
+	}
+	return best
+}
+
+// alike is the face with the unknown faces alike to it (not waiting, not put
+// on nobody by hand): a new person when there are enough of them.
+func (m *faceMatcher) alike(f faceVec, list []faceVec) []faceVec {
+	group := []faceVec{f}
+	for _, o := range list {
+		if o.person == "" && !o.pending && !o.manual && o.id != f.id && dot(f.vec, o.vec) >= m.group {
+			group = append(group, o)
+		}
+	}
+	return group
 }
 
 // taken says whether a face is on someone now.

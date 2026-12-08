@@ -215,6 +215,46 @@ func TestFacesPutRightByHand(t *testing.T) {
 	}
 }
 
+// A new face goes on a person when it is like their faces taken together, not
+// when it is like one of them: a face like Ana's side view only isn't Ana.
+func TestFacesMatchThePersonNotTheirClosestFace(t *testing.T) {
+	e := newEnv(t)
+	f := newFakeML()
+	withML(e, f, MLSwitches{Faces: true})
+	ctx := context.Background()
+	box := mlclient.Box{0.2, 0.2, 0.4, 0.5}
+	add := func(name, at string, turn float64) string {
+		id := photo(t, e, e.a, name, at)
+		f.faces[name] = []fakeFace{{box, vec(0, 1, turn)}}
+		e.svc.CatchUpML(ctx, false)
+		if err := e.svc.RunPending(ctx); err != nil {
+			t.Fatal(err)
+		}
+		var p string
+		_ = e.st.DB.QueryRow(`SELECT COALESCE(person_id,'') FROM native_faces WHERE asset_id=?`, id).Scan(&p)
+		return p
+	}
+	for i := 0; i < 3; i++ {
+		add(fmt.Sprintf("ana-%d", i), fmt.Sprintf("2025-01-0%dT10:00:00", i+1), float64(i)*0.05)
+	}
+	people, _ := e.a.People(ctx, library.PeopleQuery{})
+	if people.Total != 1 {
+		t.Fatalf("%d people, want 1", people.Total)
+	}
+	ana := people.Items[0].ID
+	// her side view: 0.58 to her centroid
+	if p := add("ana-side", "2025-01-05T10:00:00", 1.0); p != ana {
+		t.Fatalf("Ana's side view went to %q", p)
+	}
+	// 0.54 to the side view, but -0.16 to Ana taken together: nobody
+	if p := add("stranger", "2025-01-06T10:00:00", 2.0); p != "" {
+		t.Fatalf("a face like only Ana's side view went to %q", p)
+	}
+	if p := add("ana-again", "2025-01-07T10:00:00", 0.3); p != ana {
+		t.Fatalf("Ana's face went to %q", p)
+	}
+}
+
 func TestRegroupFacesWithNewSettings(t *testing.T) {
 	e := newEnv(t)
 	f := newFakeML()

@@ -3,6 +3,7 @@ package native
 import (
 	"bytes"
 	"context"
+	"encoding/binary"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -110,12 +111,18 @@ func (s *Service) still(ctx context.Context, a *row) (file string, cleanup func(
 		if a.DurationMS > 2000 {
 			seek = min(1.0, float64(a.DurationMS)/10000)
 		}
+		vf := "scale='min(1920,iw)':-2"
+		if p, err := s.probe(ctx, src); err == nil {
+			if tone := s.toneMap(p); tone != "" {
+				vf += "," + tone // an HDR video's picture in SDR, as its playable copy
+			}
+		}
 		_, err := run(ctx, 2*time.Minute, s.tools.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-threads", "1",
 			"-ss", strconv.FormatFloat(seek, 'f', 3, 64), "-i", src, "-map", "0:v:0", "-an", "-sn", "-frames:v", "1",
-			"-vf", "scale='min(1920,iw)':-2", "-q:v", "3", out)
+			"-vf", vf, "-q:v", "3", out)
 		if err != nil && seek > 0 { // a very short clip: the first frame
 			_, err = run(ctx, 2*time.Minute, s.tools.ffmpeg, "-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-threads", "1",
-				"-i", src, "-map", "0:v:0", "-an", "-sn", "-frames:v", "1", "-vf", "scale='min(1920,iw)':-2", "-q:v", "3", out)
+				"-i", src, "-map", "0:v:0", "-an", "-sn", "-frames:v", "1", "-vf", vf, "-q:v", "3", out)
 		}
 		if err != nil {
 			_ = os.Remove(out)
@@ -203,30 +210,35 @@ func (s *Service) renderTo(ctx context.Context, src, dst string, size int) error
 	return os.Rename(tmp, dst)
 }
 
-// probe is what ffprobe says about a video.
+// probe is what ffprobe says about a video: its first video and first sound
+// track, and where its index (moov) is.
 type probe struct {
-	Codec    string
+	Codec    string // the video's codec (h264, hevc, ...)
 	Pix      string
+	Transfer string // color_transfer: smpte2084 (HDR10, Dolby Vision) and arib-std-b67 (HLG) are HDR
 	Width    int
 	Height   int
 	Rotation int
 	Duration float64
 	Format   string
+	Audio    string // the first sound track's codec, "" when it has none
+	MoovLast bool   // an MP4/QuickTime file with its index after the media (not faststart)
 }
 
 func (s *Service) probe(ctx context.Context, file string) (*probe, error) {
 	if s.tools.ffprobe == "" {
 		return nil, errors.New("ffprobe is not installed")
 	}
-	b, err := run(ctx, time.Minute, s.tools.ffprobe, "-v", "error", "-print_format", "json", "-show_format",
-		"-show_streams", "-select_streams", "v:0", file)
+	b, err := run(ctx, time.Minute, s.tools.ffprobe, "-v", "error", "-print_format", "json", "-show_format", "-show_streams", file)
 	if err != nil {
 		return nil, err
 	}
 	var v struct {
 		Streams []struct {
+			Type     string `json:"codec_type"`
 			Codec    string `json:"codec_name"`
 			Pix      string `json:"pix_fmt"`
+			Transfer string `json:"color_transfer"`
 			Width    int    `json:"width"`
 			Height   int    `json:"height"`
 			Duration string `json:"duration"`
@@ -236,6 +248,9 @@ func (s *Service) probe(ctx context.Context, file string) (*probe, error) {
 			SideData []struct {
 				Rotation float64 `json:"rotation"`
 			} `json:"side_data_list"`
+			Disposition struct {
+				AttachedPic int `json:"attached_pic"`
+			} `json:"disposition"`
 		} `json:"streams"`
 		Format struct {
 			Name     string `json:"format_name"`
@@ -245,33 +260,169 @@ func (s *Service) probe(ctx context.Context, file string) (*probe, error) {
 	if err := json.Unmarshal(b, &v); err != nil {
 		return nil, err
 	}
-	if len(v.Streams) == 0 {
-		return nil, errors.New("no video in the file")
-	}
-	st := v.Streams[0]
-	p := &probe{Codec: st.Codec, Pix: st.Pix, Width: st.Width, Height: st.Height, Format: v.Format.Name}
-	p.Duration, _ = strconv.ParseFloat(firstNonEmpty(st.Duration, v.Format.Duration), 64)
-	if r, err := strconv.Atoi(st.Tags.Rotate); err == nil {
-		p.Rotation = r
-	}
-	for _, sd := range st.SideData {
-		if sd.Rotation != 0 {
-			p.Rotation = int(sd.Rotation)
+	p := &probe{Format: v.Format.Name}
+	found := false
+	for _, st := range v.Streams {
+		switch {
+		case st.Type == "video" && !found && st.Disposition.AttachedPic == 0:
+			found = true
+			p.Codec, p.Pix, p.Transfer, p.Width, p.Height = st.Codec, st.Pix, st.Transfer, st.Width, st.Height
+			p.Duration, _ = strconv.ParseFloat(firstNonEmpty(st.Duration, v.Format.Duration), 64)
+			if r, err := strconv.Atoi(st.Tags.Rotate); err == nil {
+				p.Rotation = r
+			}
+			for _, sd := range st.SideData {
+				if sd.Rotation != 0 {
+					p.Rotation = int(sd.Rotation)
+				}
+			}
+		case st.Type == "audio" && p.Audio == "":
+			p.Audio = st.Codec
 		}
+	}
+	if !found {
+		return nil, errors.New("no video in the file")
 	}
 	if p.Rotation%180 != 0 {
 		p.Width, p.Height = p.Height, p.Width
 	}
+	if strings.Contains(p.Format, "mp4") {
+		if f, err := os.Open(file); err == nil {
+			p.MoovLast = moovLast(f)
+			f.Close()
+		}
+	}
 	return p, nil
 }
 
-// playable says whether every browser plays the video as it is.
-func (p *probe) playable() bool {
-	return p.Codec == "h264" && (p.Pix == "yuv420p" || p.Pix == "yuvj420p") && strings.Contains(p.Format, "mp4")
+// moovLast says whether an MP4/QuickTime file keeps its index (moov) after
+// its media (mdat): a browser then has to fetch the end of the file before
+// it can start playing. Cameras write it that way; "faststart" moves it first.
+func moovLast(f *os.File) bool {
+	st, err := f.Stat()
+	if err != nil {
+		return false
+	}
+	size, off := st.Size(), int64(0)
+	for i := 0; i < 256 && off+8 <= size; i++ {
+		var h [16]byte
+		if _, err := f.ReadAt(h[:8], off); err != nil {
+			return false
+		}
+		l, hdr := int64(binary.BigEndian.Uint32(h[:4])), int64(8)
+		if l == 1 {
+			if _, err := f.ReadAt(h[8:16], off+8); err != nil {
+				return false
+			}
+			l, hdr = int64(binary.BigEndian.Uint64(h[8:16])), 16
+		} else if l == 0 {
+			l = size - off
+		}
+		switch string(h[4:8]) {
+		case "moov":
+			return false
+		case "mdat":
+			return true
+		}
+		if l < hdr {
+			return false
+		}
+		off += l
+	}
+	return false
 }
 
-// transcode makes a playable copy (H.264/AAC MP4, faststart) of a video.
-func (s *Service) transcode(ctx context.Context, src, dst string) error {
+// hdr says whether the video is HDR (PQ or HLG): a copy made of it is tone-mapped to SDR.
+func (p *probe) hdr() bool {
+	return p.Transfer == "smpte2084" || p.Transfer == "arib-std-b67"
+}
+
+// plainH264 says whether the picture itself is what every browser shows:
+// 8-bit 4:2:0 H.264 in SDR.
+func (p *probe) plainH264() bool {
+	return p.Codec == "h264" && (p.Pix == "yuv420p" || p.Pix == "yuvj420p") && !p.hdr()
+}
+
+// browserAudio says whether every browser plays the sound track (or there is none):
+// not PCM (iPhones, DJI and action cameras), AC-3 or E-AC-3 (TVs, some Androids), Opus in MP4 on older Safari, ...
+func (p *probe) browserAudio() bool {
+	return p.Audio == "" || p.Audio == "aac" || p.Audio == "mp3"
+}
+
+// playable says whether every browser plays the video as it is, and starts it
+// at once: H.264 with AAC or MP3 sound in MP4, its index first.
+func (p *probe) playable() bool {
+	return p.plainH264() && p.browserAudio() && strings.Contains(p.Format, "mp4") && !p.MoovLast
+}
+
+// videoPlan is what a video needs to play in a browser: nothing, a remux
+// (the H.264 picture copied as it is into an MP4, the sound made AAC when it
+// isn't something browsers play, the index first), or a transcode (H.264
+// made from the picture; tone-mapped to SDR when it is HDR).
+func (p *probe) videoPlan() string {
+	switch {
+	case p.playable():
+		return ""
+	case p.plainH264():
+		return "remux"
+	default:
+		return "transcode"
+	}
+}
+
+// remux copies an H.264 video into a playable MP4 without encoding the
+// picture again: only the sound is made AAC when browsers can't play it.
+func (s *Service) remux(ctx context.Context, p *probe, src, dst string) error {
+	if s.tools.ffmpeg == "" {
+		return errors.New("ffmpeg is not installed")
+	}
+	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
+		return err
+	}
+	tmp := dst + ".part.mp4"
+	defer os.Remove(tmp)
+	audio := []string{"-c:a", "copy"}
+	if !p.browserAudio() {
+		audio = []string{"-c:a", "aac", "-b:a", "192k", "-ac", "2"}
+	}
+	args := append([]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-i", src, "-map", "0:v:0", "-map", "0:a:0?",
+		"-c:v", "copy", "-tag:v", "avc1"}, audio...)
+	args = append(args, "-movflags", "+faststart", "-map_metadata", "0", "-f", "mp4", tmp)
+	if _, err := run(ctx, time.Hour, s.tools.ffmpeg, args...); err != nil {
+		return err
+	}
+	return os.Rename(tmp, dst)
+}
+
+// toneMap is the filter that turns HDR (PQ or HLG, BT.2020) into SDR BT.709
+// for an 8-bit copy or picture: without it the colours come out washed out
+// and grey. "" when the video isn't HDR or this ffmpeg has no zscale (libzimg).
+func (s *Service) toneMap(p *probe) string {
+	if p == nil || !p.hdr() || !s.hasZscale() {
+		return ""
+	}
+	return "zscale=tin=" + p.Transfer + ":t=linear:npl=100,format=gbrpf32le,zscale=p=bt709,tonemap=tonemap=hable:desat=0," +
+		"zscale=t=bt709:m=bt709:r=tv,format=yuv420p"
+}
+
+// hasZscale says whether ffmpeg has the zscale filter (asked once).
+func (s *Service) hasZscale() bool {
+	s.zscaleOnce.Do(func() {
+		if s.tools.ffmpeg == "" {
+			return
+		}
+		out, err := run(context.Background(), 30*time.Second, s.tools.ffmpeg, "-hide_banner", "-filters")
+		s.zscale = err == nil && bytes.Contains(out, []byte(" zscale ")) && bytes.Contains(out, []byte(" tonemap "))
+		if !s.zscale {
+			s.log.Warn("ffmpeg has no zscale/tonemap filter: HDR videos are copied without tone-mapping and look washed out")
+		}
+	})
+	return s.zscale
+}
+
+// transcode makes a playable copy (H.264/AAC MP4, faststart) of a video. An
+// HDR video is tone-mapped to SDR, in software (the GPU paths don't tone-map).
+func (s *Service) transcode(ctx context.Context, p *probe, src, dst string) error {
 	if s.tools.ffmpeg == "" {
 		return errors.New("ffmpeg is not installed")
 	}
@@ -282,12 +433,15 @@ func (s *Service) transcode(ctx context.Context, src, dst string) error {
 	defer os.Remove(tmp)
 	h := strconv.Itoa(s.video.Height)
 	common := []string{"-map", "0:v:0", "-map", "0:a:0?", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", "-map_metadata", "0", "-f", "mp4", tmp}
+	tone := s.toneMap(p)
 	var args []string
-	switch s.video.Accel {
-	case "vaapi":
+	switch {
+	case tone != "":
+		// tone-mapping is done on the CPU below
+	case s.video.Accel == "vaapi":
 		args = append([]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-vaapi_device", s.video.Device, "-i", src,
 			"-vf", "format=nv12,hwupload,scale_vaapi=w=-2:h='min(" + h + ",ih)'", "-c:v", "h264_vaapi", "-qp", "24"}, common...)
-	case "qsv":
+	case s.video.Accel == "qsv":
 		args = append([]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-init_hw_device", "qsv=hw:" + s.video.Device, "-filter_hw_device", "hw", "-i", src,
 			"-vf", "format=nv12,hwupload=extra_hw_frames=64,scale_qsv=w=-1:h='min(" + h + ",ih)'", "-c:v", "h264_qsv", "-global_quality", "24"}, common...)
 	}
@@ -298,9 +452,16 @@ func (s *Service) transcode(ctx context.Context, src, dst string) error {
 			s.log.Warn("hardware video encoding failed; encoding in software", "accel", s.video.Accel, "error", err)
 		}
 	}
+	vf := "scale=-2:'min(" + h + ",ih)':flags=bicubic,format=yuv420p"
+	color := []string{}
+	if tone != "" {
+		// made smaller first (still HDR, 10-bit), then tone-mapped: a quarter of the work at 4K
+		vf = "scale=-2:'min(" + h + ",ih)':flags=bicubic," + tone
+		color = []string{"-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"}
+	}
 	args = append([]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-threads", "2", "-i", src,
-		"-vf", "scale=-2:'min(" + h + ",ih)':flags=bicubic,format=yuv420p", "-c:v", "libx264", "-preset", "veryfast", "-crf", "23",
-		"-x264-params", "threads=2"}, common...)
+		"-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-profile:v", "high", "-x264-params", "threads=2"}, color...)
+	args = append(args, common...)
 	if _, err := run(ctx, 4*time.Hour, s.tools.ffmpeg, args...); err != nil {
 		return err
 	}

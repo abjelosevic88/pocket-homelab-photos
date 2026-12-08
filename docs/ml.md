@@ -121,10 +121,19 @@ A photo's faces job does two things:
    every person moved in a reference in this library's own model. The catch-up queues photos with moved faces
    first.
 2. **New faces.** Every face the add-on finds that isn't over a known box (IoU ≥ 0.4) goes to the person whose
-   faces it is closest to, when the closest is at least **0.45** (cosine). Otherwise it waits with the other
-   unknown faces; when three or more are alike (0.45) they become a new, unnamed person. While moved faces
-   still wait to be read, new faces wait too (`pending`), so they land on the people moved in rather than on
-   new people of their own.
+   faces, taken together, it is closest to: each person is the **centroid** of their faces (the sum of their
+   unit vectors, made unit length; faces put on them by hand count, faces still waiting don't), and the face
+   goes to the closest centroid when it is at least **0.45** (cosine). Otherwise it waits with the other
+   unknown faces; when three or more are alike (0.45, face to face) they become a new, unnamed person. While
+   moved faces still wait to be read, new faces wait too (`pending`), so they land on the people moved in
+   rather than on new people of their own.
+
+   Up to 0.22.0 a face went to the person owning the single closest face. That let people drift: a new face
+   only had to be near *one* of someone's faces, and once on them it pulled in faces near itself, so whole
+   groups of someone else could end on a person one face at a time. A centroid doesn't move much for one
+   face. The centroids are summed in memory from the face set at the start of a pass and updated as the pass
+   puts faces on people; a merge or a face moved by hand makes the set be read again, and the centroids with
+   it.
 
 People can be named, hidden (`PATCH /api/v1/photos/people/{id}` `{"name"}`, `{"hidden"}`, `{"birth_date"}`)
 and merged (`POST /api/v1/photos/people/{id}/merge` `{"ids": [...]}`: their faces go to `{id}`, which takes a
@@ -133,25 +142,71 @@ name from them when it has none). Both drivers do this: on Immich it is `PUT /pe
 
 ### How the 0.45 was chosen
 
-On the owner's library (2026-12-07): 866 faces of 16 people Immich had grouped (4 named), each read by the
-add-on from Immich's own boxes. Same person: median 0.51; different named people: median 0.12, 99th percentile
-0.30, highest 0.46.
+Scores against a centroid run on another scale than scores against a single face, so the number was measured
+again for centroids (2026-12-08, `TestRealFaceMatchCalibration`, build tag `mlreal`). On the owner's library:
+567 photos, 1,204 faces of 85 people Immich had grouped (4 named, with 244, 229, 200 and 23 faces; 81 unnamed)
+and 95 faces Immich left on nobody, each read by the add-on from Immich's own boxes. A third of every person's
+faces is held out.
 
-| Rule (closest face) | Named people's held-out faces | Others pulled onto a named person |
-|---|---|---|
-| ≥ 0.40 | 58 right, 0 wrong, 3 left on nobody | 50 of 663 |
-| **≥ 0.45** | **57 right, 0 wrong, 4 on nobody** | **3 of 663** |
-| ≥ 0.50 | 55 right, 0 wrong, 6 on nobody | 0 of 663 |
+Held-out faces of the named people score a median 0.75 against their own centroid (0.79 against their own
+closest face), and at most 0.40 against another named person's centroid (0.45 against another's closest face;
+99th percentile 0.37 and 0.41). A centroid's weak spot is someone whose looks changed a lot (a child
+photographed from a baby up): the lowest 5 % of one named person's held-out faces score 0.07 or less against
+her centroid, against 0.45 or less to her closest face. Such faces are left on nobody more often now.
 
-With all 16 as references, 0.45 put 243 of 261 held-out faces on the right person, 1 on a wrong one.
+**As the faces job sees them** (the named people moved in, the other 738 faces coming one at a time in a
+shuffled order, matched or grouped into new people of 3 alike faces at the same number):
+
+| Rule | Named people's 230 held-out faces | Others' faces on a named person (of 413) | Faces in new people that are someone else's |
+|---|---|---|---|
+| Closest face ≥ 0.40 (the old *Looser*) | 226 right, 0 wrong, 4 not on them | 111 | 36 of 230 |
+| Closest face ≥ 0.45 (the old default) | 224 right, 0 wrong, 6 not on them | 61 | 15 of 268 |
+| Closest face ≥ 0.50 | 219 right, 0 wrong, 11 not on them | 30 | 14 of 285 |
+| Centroid ≥ 0.35 | 218 right, **1 wrong**, 11 not on them | 21 | 57 of 335 (grouping at 0.40) |
+| Centroid ≥ 0.40 (*Looser*) | 215 right, 0 wrong, 15 not on them | 12 | 45 of 338 |
+| **Centroid ≥ 0.45 (default)** | **211 right, 0 wrong, 19 not on them** | **9** | **17 of 320** |
+| Centroid ≥ 0.50 | 200 right, 0 wrong, 30 not on them | 5 | 16 of 313 |
+| Centroid ≥ 0.55 (*Stricter*) | 194 right, 0 wrong, 36 not on them | 4 | 9 of 290 |
+
+"Not on them": on nobody or in a new person, to be merged. The old rule's 61 were mostly drift: two whole
+groups Immich had kept apart from one named person (26 and 21 faces) went onto him one face at a time; matched
+against the moved-in faces only, the same rule pulled 24. Centroids pulled 9 both ways, 6 of them baby faces in
+groups Immich had kept apart from a named child, who look like that child as a baby (babies are hard to tell
+apart by eye, so these may be right).
+
+Matched against the moved-in faces only, with all 85 people as references (334 held-out faces): closest face
+≥ 0.45 321 right, 1 wrong; centroid ≥ 0.45 303 right, 4 wrong. The one both rules share is a baby face going
+to the named child; the other three go to a person with a single face whom Immich had split off, by the look
+of them, the same person. A person with one face is their own centroid, so they score face to face against a
+big person's averaged centroid.
+
+Grouping unknown faces at the same number as matching was best: with matching at 0.45, grouping at 0.40 put 40
+of 337 faces in new people of someone else, at 0.45 17, at 0.55 14 (fewer new people). Two rules in between
+were tried and landed on the same line as centroids, no better, so the simpler one was kept: the closest face
+when it is also 0.40 to that person's centroid (215 right, 0 wrong, 13 others on a named person), and the mean
+of a person's three closest faces at 0.50 (213 right, 0 wrong, 11 others).
+
+```sh
+scripts/ml-faces-set.sh immich_postgres 200 > faces-big.tsv
+PPML_URL=http://127.0.0.1:3003 PPML_SET=faces-big.tsv PPML_ROOT=/path/to/immich/upload PPML_VECS=/tmp/faces.vecs \
+  go test -tags mlreal -run TestRealFaceMatchCalibration -v ./internal/library/native/
+```
+
+(`PPML_VECS` keeps the vectors read, so a second run needs no add-on.) The closest-face rule's 0.45 was chosen
+the same way on 2026-12-07 (866 faces of 16 people, matched against the moved-in faces only: 57 right, 0
+wrong, 4 on nobody, 3 of 663 others pulled).
 
 ### The test batch (`make test-ml`)
 
 `TestRealFacesLandOnMovedPeople` (build tag `mlreal`) builds a library from real photos: two thirds come
 "moved in" with their Immich face boxes and people, one third is uploaded fresh without faces. With the real
 add-on it checks that every face of a named person in the test batch lands on that person or on nobody, never
-on someone else. The owner's run (109 photos, 34 in the test batch, 29 people, 2026-12-07): **40 right, 0
-wrong**, 1 on nobody, 2 the add-on didn't find; pictures and ML in 1m19s on the home server's CPU.
+on someone else, and counts the faces of other people that land on a named person. The owner's run (109
+photos, 34 in the test batch, 29 people): with centroids (2026-12-08) **40 right, 0 wrong**, 1 on nobody, 2
+the add-on didn't find, 0 faces of others on a named person; pictures and ML in 2m14s on the home server's
+CPU. With the closest face it was the same 40, 0, 1 and 2 (2026-12-07, and again 2026-12-08 before the
+change): the batch is too small to tell the rules apart, the drift shows when hundreds of faces come one by
+one (above).
 
 ```sh
 make test-ml PPML_URL=http://127.0.0.1:3003 PPML_SET=faces.tsv PPML_ROOT=/path/to/immich/upload
@@ -206,7 +261,7 @@ In **Settings → Your photo library** (admins), besides switching each part on:
 |---|---|---|
 | Search language | English | *Many languages*: the multilingual text model above |
 | Smart search results | Balanced (+0.015) | *More results* +0.008, *Only clear matches* +0.025 |
-| Recognising faces | Balanced (0.45) | *Looser* 0.40, *Stricter* 0.52: how alike a face is to someone's faces to go on them, and unknown faces to each other to make a new person |
+| Recognising faces | Balanced (0.45) | *Looser* 0.40, *Stricter* 0.55: how alike a face is to someone's faces taken together (their centroid) to go on them, and unknown faces to each other to make a new person |
 | New person from | 3 alike faces | 2–10 |
 | Duplicates | Nearly identical (0.98) | *Very alike* 0.96 (shots a second apart too), *Identical* 0.995 |
 

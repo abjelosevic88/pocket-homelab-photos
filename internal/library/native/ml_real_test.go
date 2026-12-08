@@ -45,31 +45,7 @@ func TestRealFacesLandOnMovedPeople(t *testing.T) {
 		t.Skip("PPML_URL and PPML_SET")
 	}
 	ctx := context.Background()
-	f, err := os.Open(set)
-	if err != nil {
-		t.Fatal(err)
-	}
-	faces := map[string][]setFace{}
-	paths := map[string]string{}
-	var assets []string
-	sc := bufio.NewScanner(f)
-	for sc.Scan() {
-		c := strings.Split(sc.Text(), "\t")
-		if len(c) != 7 {
-			continue
-		}
-		if _, ok := paths[c[0]]; !ok {
-			assets = append(assets, c[0])
-		}
-		paths[c[0]] = filepath.Join(root, strings.TrimPrefix(c[1], "/data/"))
-		var b mlclient.Box
-		for i := range 4 {
-			b[i], _ = strconv.ParseFloat(c[3+i], 64)
-		}
-		faces[c[0]] = append(faces[c[0]], setFace{c[2], b})
-	}
-	f.Close()
-	sort.Strings(assets)
+	faces, paths, assets := readFaceSet(t, set, root)
 
 	dir := os.Getenv("PPML_KEEP")
 	if dir == "" {
@@ -167,7 +143,7 @@ func TestRealFacesLandOnMovedPeople(t *testing.T) {
 	for k, v := range people {
 		label[v] = k
 	}
-	right, wrong, nobody, notFound := 0, 0, 0, 0
+	right, wrong, nobody, notFound, others := 0, 0, 0, 0, 0
 	for a := range test {
 		rows, err := st.DB.Query(`SELECT x1, y1, x2, y2, COALESCE(person_id,'') FROM native_faces WHERE asset_id=?`, ids[a])
 		if err != nil {
@@ -185,14 +161,19 @@ func TestRealFacesLandOnMovedPeople(t *testing.T) {
 		}
 		rows.Close()
 		for _, sf := range faces[a] {
-			if sf.person == "" || strings.HasPrefix(sf.person, "#") {
-				continue
-			}
 			best, bestIoU := -1, 0.3
 			for i, x := range found {
 				if v := boxIoU(sf.box, x.box); v > bestIoU {
 					best, bestIoU = i, v
 				}
+			}
+			if sf.person == "" || strings.HasPrefix(sf.person, "#") {
+				// someone else (unnamed in Immich, or on nobody there): not on a named person
+				if best >= 0 && named(label[found[best].person]) {
+					others++
+					t.Logf("someone else (%q) on %s went to %q", sf.person, a, label[found[best].person])
+				}
+				continue
 			}
 			switch {
 			case best < 0:
@@ -207,7 +188,7 @@ func TestRealFacesLandOnMovedPeople(t *testing.T) {
 			}
 		}
 	}
-	t.Logf("test batch, faces of named people: right %d, wrong %d, on nobody %d, not found by the add-on %d", right, wrong, nobody, notFound)
+	t.Logf("test batch, faces of named people: right %d, wrong %d, on nobody %d, not found by the add-on %d; faces of someone else put on a named person: %d", right, wrong, nobody, notFound, others)
 	if wrong > 0 || right == 0 || right < 3*(nobody+notFound) {
 		t.Fatalf("new faces didn't land on the moved people well enough")
 	}
@@ -227,6 +208,37 @@ func TestRealFacesLandOnMovedPeople(t *testing.T) {
 		m.Body.Close()
 		t.Logf("%q: face picture %d bytes", p.Name, n)
 	}
+}
+
+// readFaceSet reads faces.tsv: the faces of each photo, where its preview is,
+// and the photos in order.
+func readFaceSet(t *testing.T, set, root string) (map[string][]setFace, map[string]string, []string) {
+	f, err := os.Open(set)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer f.Close()
+	faces := map[string][]setFace{}
+	paths := map[string]string{}
+	var assets []string
+	sc := bufio.NewScanner(f)
+	for sc.Scan() {
+		c := strings.Split(sc.Text(), "\t")
+		if len(c) != 7 {
+			continue
+		}
+		if _, ok := paths[c[0]]; !ok {
+			assets = append(assets, c[0])
+		}
+		paths[c[0]] = filepath.Join(root, strings.TrimPrefix(c[1], "/data/"))
+		var b mlclient.Box
+		for i := range 4 {
+			b[i], _ = strconv.ParseFloat(c[3+i], 64)
+		}
+		faces[c[0]] = append(faces[c[0]], setFace{c[2], b})
+	}
+	sort.Strings(assets)
+	return faces, paths, assets
 }
 
 func countRows(t *testing.T, st *store.Store, from string) int {

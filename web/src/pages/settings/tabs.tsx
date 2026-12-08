@@ -174,7 +174,7 @@ const ML_FEATURES = [
 ]
 
 const CUTOFFS = [{ value: 0.008, label: 'More results' }, { value: 0.015, label: 'Balanced' }, { value: 0.025, label: 'Only clear matches' }]
-const FACE_MATCH = [{ value: 0.4, label: 'Looser' }, { value: 0.45, label: 'Balanced' }, { value: 0.52, label: 'Stricter' }]
+const FACE_MATCH = [{ value: 0.4, label: 'Looser' }, { value: 0.45, label: 'Balanced' }, { value: 0.55, label: 'Stricter' }]
 const DUP_MATCH = [{ value: 0.96, label: 'Very alike' }, { value: 0.98, label: 'Nearly identical' }, { value: 0.995, label: 'Identical' }]
 const nearest = <T extends { value: number }>(opts: T[], v: number) => opts.reduce((a, b) => (Math.abs(b.value - v) < Math.abs(a.value - v) ? b : a)).value
 
@@ -244,7 +244,7 @@ function MLAddon({ admin }: { admin: boolean }) {
           <SettingRow title="Smart search results" help={`How sure a photo has to be to show up. “More results” finds more, with more photos that don't fit; “Only clear matches” shows fewer. Now ${sw.search_cutoff.toFixed(3)} (default ${st.defaults.search_cutoff.toFixed(3)}).`} stack>
             <Segmented size="sm" label="Smart search results" value={nearest(CUTOFFS, sw.search_cutoff)} options={CUTOFFS.map(o => ({ ...o, disabled: !can }))} onChange={v => save({ search_cutoff: v }, 'Saved: the next search uses it')} />
           </SettingRow>
-          <SettingRow title="Recognising faces" help={`How alike a new face has to be to someone's faces to go on them. Stricter puts fewer faces on the wrong person and leaves more on nobody. Now ${sw.face_match.toFixed(2)} (default ${st.defaults.face_match.toFixed(2)}). Faces from now on use it; “Group again” applies it to the faces on nobody.`} stack>
+          <SettingRow title="Recognising faces" help={`How alike a new face has to be to someone's faces, taken together, to go on them (and unknown faces to each other to make a new person). Stricter puts fewer faces on the wrong person and leaves more on nobody. Now ${sw.face_match.toFixed(2)} (default ${st.defaults.face_match.toFixed(2)}). Faces from now on use it; “Group again” applies it to the faces on nobody.`} stack>
             <div className="row wrap">
               <Segmented size="sm" label="Recognising faces" value={nearest(FACE_MATCH, sw.face_match)} options={FACE_MATCH.map(o => ({ ...o, disabled: !can }))} onChange={v => save({ face_match: v }, 'Saved')} />
               <Select size="sm" label="Faces for a new person" value={sw.face_min_group} disabled={!can} onChange={v => save({ face_min_group: v }, 'Saved')}
