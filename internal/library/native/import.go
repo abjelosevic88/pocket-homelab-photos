@@ -489,7 +489,7 @@ func (l *Lib) ExportAssets(ctx context.Context, visit func(library.ExportAsset) 
 	}
 	rows.Close()
 	for _, a := range list {
-		x := library.ExportAsset{Asset: a.toAsset(true, l.s.peopleOn(ctx, a.ID)), Checksum: a.Checksum, Hidden: a.LiveOf.Valid,
+		x := library.ExportAsset{Asset: a.unedited().toAsset(true, l.s.peopleOn(ctx, a.ID)), Checksum: a.Checksum, Hidden: a.LiveOf.Valid,
 			FileModified: a.FileModified, Orientation: a.Orientation, SourcePath: l.s.abs(a.Path)}
 		if a.TrashedAt.Valid {
 			x.TrashedAt = a.TrashedAt.String

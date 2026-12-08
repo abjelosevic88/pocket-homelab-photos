@@ -14,9 +14,13 @@ import (
 
 // Config holds all runtime settings.
 type Config struct {
-	Host           string
-	Port           int
-	BaseURL        string
+	Host    string
+	Port    int
+	BaseURL string
+	// ShareURL is where shared links of the Pocket library are opened
+	// (SHARE_URL; default BASE_URL): another address when only /s/ is let in
+	// from the internet.
+	ShareURL       string
 	DataDir        string
 	DBPath         string
 	LogLevel       string
@@ -154,6 +158,7 @@ func Load() (*Config, error) {
 		Host:           env("HOST", "0.0.0.0"),
 		Port:           envInt("PORT", 8080),
 		BaseURL:        strings.TrimRight(env("BASE_URL", ""), "/"),
+		ShareURL:       strings.TrimRight(env("SHARE_URL", ""), "/"),
 		DataDir:        dataDir,
 		DBPath:         env("DB_PATH", dataDir+"/pocket-photos.db"),
 		LogLevel:       strings.ToLower(env("LOG_LEVEL", "info")),

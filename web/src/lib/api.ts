@@ -60,6 +60,7 @@ export const photos = {
   updateMany: (ids: string[], p: { favorite?: boolean; archived?: boolean }) => api.patch<void>(`${PHOTOS}/assets`, { ids, ...p }),
   trash: (ids: string[], force = false) => api.post<void>(`${PHOTOS}/assets/trash`, { ids, force }),
   restore: (ids: string[]) => api.post<void>(`${PHOTOS}/assets/restore`, { ids }),
+  edits: (id: string, signal?: AbortSignal) => api.get<{ edits: Edit[]; width?: number; height?: number }>(`${PHOTOS}/assets/${id}/edits`, signal),
   setEdits: (id: string, edits: Edit[]) => api.put<void>(`${PHOTOS}/assets/${id}/edits`, { edits }),
   clearEdits: (id: string) => api.del<void>(`${PHOTOS}/assets/${id}/edits`),
   albums: (signal?: AbortSignal) => api.get<Album[]>(`${PHOTOS}/albums`, signal),

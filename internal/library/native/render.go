@@ -29,7 +29,7 @@ const (
 // thumbPath is where a picture of an asset is kept (relative to LIBRARY_DIR).
 func thumbPath(owner int64, id, size string) string {
 	ext := ".jpg"
-	if size == "thumbnail" {
+	if strings.HasPrefix(size, "thumbnail") { // thumbnail, thumbnail-edited
 		ext = ".webp"
 	}
 	return fmt.Sprintf("thumbs/%d/%s/%s-%s%s", owner, id[:2], id, size, ext)
@@ -106,7 +106,7 @@ func (s *Service) still(ctx context.Context, a *row) (file string, cleanup func(
 		if s.tools.ffmpeg == "" {
 			return "", nothing, errors.New("ffmpeg is not installed")
 		}
-		out := filepath.Join(s.dir, ".incoming", "frame-"+a.ID+".jpg")
+		out := filepath.Join(s.dir, ".incoming", "frame-"+a.ID+"-"+randomHex(4)+".jpg")
 		seek := 0.0
 		if a.DurationMS > 2000 {
 			seek = min(1.0, float64(a.DurationMS)/10000)
@@ -141,7 +141,7 @@ func (s *Service) still(ctx context.Context, a *row) (file string, cleanup func(
 			}
 		}
 		if len(best) < 300<<10 && s.tools.dcraw != "" {
-			out := filepath.Join(s.dir, ".incoming", "raw-"+a.ID+".tiff")
+			out := filepath.Join(s.dir, ".incoming", "raw-"+a.ID+"-"+randomHex(4)+".tiff")
 			if _, err := run(ctx, 3*time.Minute, s.tools.dcraw, "-h", "-w", "-T", "-Z", out, src); err == nil {
 				return out, func() { _ = os.Remove(out) }, nil
 			}
@@ -153,7 +153,7 @@ func (s *Service) still(ctx context.Context, a *row) (file string, cleanup func(
 			}
 			return "", nothing, errors.New("this RAW file has no picture inside to show")
 		}
-		out := filepath.Join(s.dir, ".incoming", "raw-"+a.ID+".jpg")
+		out := filepath.Join(s.dir, ".incoming", "raw-"+a.ID+"-"+randomHex(4)+".jpg")
 		if err := os.WriteFile(out, best, 0o600); err != nil {
 			return "", nothing, err
 		}

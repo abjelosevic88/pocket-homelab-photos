@@ -686,7 +686,7 @@ func optional(t *testing.T, ctx context.Context, e Env, f *fixture) {
 			}
 			t.Skipf("shared links: %s", feats.Features[core.PhotoFeatureSharedLinks].Reason)
 		}
-		l, err := e.A.Lib.CreateSharedLink(ctx, library.SharedLinkInput{IDs: []string{f.a1}, AllowDownload: true})
+		l, err := e.A.Lib.CreateSharedLink(ctx, library.SharedLinkInput{IDs: []string{f.a1}, AllowDownload: true, ExpiresAt: time.Now().Add(24 * time.Hour).UTC().Format(time.RFC3339)})
 		if err != nil {
 			t.Fatal(err)
 		}

@@ -123,24 +123,31 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved 
 
   const place = detail.place || {}, cam = detail.camera || {}
   const w = detail.width, h = detail.height
+  const reload = () => photos.asset(asset.id).then(a => { if (current.current === a.id) setDetail(a) }).catch(() => {})
   const saveEdits = async () => {
     setBusy(true)
     try {
       const edits: Edit[] = []
+      // crops are measured on the original: an edited photo's own size is the edited one
+      let ow = w, oh = h
+      if (detail.edited && crop) {
+        const o = await photos.edits(asset.id)
+        if (o.width && o.height) { ow = o.width; oh = o.height }
+      }
       if (crop) {
-        if (!w || !h) throw new Error('Photo dimensions are not available for cropping')
-        edits.push({ op: 'crop', x: Math.floor((w * crop) / 100), y: Math.floor((h * crop) / 100), width: Math.floor(w * (1 - crop / 50)), height: Math.floor(h * (1 - crop / 50)) })
+        if (!ow || !oh) throw new Error('Photo dimensions are not available for cropping')
+        edits.push({ op: 'crop', x: Math.floor((ow * crop) / 100), y: Math.floor((oh * crop) / 100), width: Math.floor(ow * (1 - crop / 50)), height: Math.floor(oh * (1 - crop / 50)) })
       }
       if (angle) edits.push({ op: 'rotate', angle })
       if (mirror) edits.push({ op: 'mirror', axis: 'horizontal' })
       await photos.setEdits(asset.id, edits)
-      setEditing(false); setImageVersion(v => v + 1)
+      setEditing(false); setImageVersion(v => v + 1); reload()
       toast('Edits saved. The new preview is on its way.')
     } catch (e) { setError(errMsg(e)) } finally { setBusy(false) }
   }
   const revert = async () => {
     setBusy(true)
-    try { await photos.clearEdits(asset.id); setImageVersion(v => v + 1); setEditing(false); toast('Original restored') } catch (e) { setError(errMsg(e)) } finally { setBusy(false) }
+    try { await photos.clearEdits(asset.id); setImageVersion(v => v + 1); setEditing(false); reload(); toast('Original restored') } catch (e) { setError(errMsg(e)) } finally { setBusy(false) }
   }
   const remove = async () => {
     setConfirm(false); setBusy(true)

@@ -4,6 +4,7 @@ import (
 	"context"
 	"database/sql"
 	"errors"
+	"strconv"
 	"strings"
 	"time"
 
@@ -34,21 +35,38 @@ type row struct {
 	Thumbhash, VideoCodec, Encoded       string
 	Status, Error                        string
 	ThumbAt, VideoAt                     string
+	// the viewer's edits, when there are: the size after them and the edited thumbnail's ThumbHash
+	EditW, EditH int
+	EditHash     string
+	Edited       bool
 }
 
 const rowCols = `a.id, a.name, a.mime, a.kind, a.path, a.checksum, a.owner_id, a.size, a.taken_local, a.taken, a.sort_at, a.added_at,
 	a.file_modified, a.width, a.height, a.orientation, a.duration_ms, a.lat, a.lon, a.city, a.state, a.country, a.make, a.model, a.lens,
 	a.exposure, a.f_number, a.focal_length, a.iso, a.description, a.rating, a.favorite, a.archived, a.trashed_at, a.content_id,
-	a.live_video_id, a.live_of, a.derived_from, a.stack_id, a.thumbhash, a.video_codec, a.encoded, a.status, a.error, a.thumb_at, a.video_at`
+	a.live_video_id, a.live_of, a.derived_from, a.stack_id, a.thumbhash, a.video_codec, a.encoded, a.status, a.error, a.thumb_at, a.video_at,
+	COALESCE((SELECT e.width || ' ' || e.height || ' ' || e.thumbhash FROM native_edits e WHERE e.asset_id = a.id AND e.live = 1), '')`
 
 type scanner interface{ Scan(...any) error }
 
 func scanRow(sc scanner) (*row, error) {
 	var a row
+	var edit string
 	err := sc.Scan(&a.ID, &a.Name, &a.Mime, &a.Kind, &a.Path, &a.Checksum, &a.Owner, &a.Size, &a.TakenLocal, &a.Taken, &a.SortAt, &a.AddedAt,
 		&a.FileModified, &a.Width, &a.Height, &a.Orientation, &a.DurationMS, &a.Lat, &a.Lon, &a.City, &a.State, &a.Country, &a.Make, &a.Model, &a.Lens,
 		&a.Exposure, &a.FNumber, &a.Focal, &a.ISO, &a.Description, &a.Rating, &a.Favorite, &a.Archived, &a.TrashedAt, &a.ContentID,
-		&a.LiveVideoID, &a.LiveOf, &a.DerivedFrom, &a.StackID, &a.Thumbhash, &a.VideoCodec, &a.Encoded, &a.Status, &a.Error, &a.ThumbAt, &a.VideoAt)
+		&a.LiveVideoID, &a.LiveOf, &a.DerivedFrom, &a.StackID, &a.Thumbhash, &a.VideoCodec, &a.Encoded, &a.Status, &a.Error, &a.ThumbAt, &a.VideoAt, &edit)
+	if edit != "" {
+		f := strings.Fields(edit)
+		if len(f) >= 2 {
+			a.Edited = true
+			a.EditW, _ = strconv.Atoi(f[0])
+			a.EditH, _ = strconv.Atoi(f[1])
+			if len(f) == 3 {
+				a.EditHash = f[2]
+			}
+		}
+	}
 	return &a, err
 }
 
@@ -108,11 +126,27 @@ func (s *Service) resolve(ctx context.Context, ids []string) []string {
 	return out
 }
 
+// unedited is the asset as its original is (a move out carries the original's size; the edits go as edits).
+func (a *row) unedited() *row {
+	c := *a
+	c.Edited, c.EditW, c.EditH, c.EditHash = false, 0, 0, ""
+	return &c
+}
+
 // toAsset is an asset in Pocket's shape.
 func (a *row) toAsset(details bool, people []library.PersonRef) library.Asset {
 	out := library.Asset{ID: a.ID, Kind: a.Kind, Name: a.Name, Mime: a.Mime, TakenAt: a.TakenLocal, Taken: a.Taken, AddedAt: a.AddedAt,
 		Favorite: a.Favorite, Archived: a.Archived, Trashed: a.TrashedAt.Valid, Width: a.Width, Height: a.Height, DurationMS: a.DurationMS,
 		Thumbhash: a.Thumbhash, Description: a.Description, Rating: a.Rating, Size: a.Size}
+	if a.Edited { // what the timeline and the viewer show is the edited picture
+		out.Edited = true
+		if a.EditW > 0 && a.EditH > 0 {
+			out.Width, out.Height = a.EditW, a.EditH
+		}
+		if a.EditHash != "" {
+			out.Thumbhash = a.EditHash
+		}
+	}
 	if out.TakenAt == "" {
 		out.TakenAt = a.SortAt
 	}

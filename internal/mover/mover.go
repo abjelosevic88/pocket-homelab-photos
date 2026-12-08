@@ -864,8 +864,13 @@ func (x *run) sharedLinks(links []library.SharedLink) {
 	li, ok := x.dst.(library.SharedLinkImporter)
 	feats, _ := x.dst.Features(x.ctx)
 	for _, l := range links {
-		if !ok || !feats.On("shared_links") {
+		switch {
+		case !feats.On("shared_links"):
 			x.r.except("shared_link", l.ID, l.Label, "not carried over: the "+x.dst.Driver()+" library has no shared links")
+			continue
+		case !ok:
+			// the address can't stay the same (another host, another key): made again by hand, it is a new address anyway
+			x.r.except("shared_link", l.ID, l.Label, "not carried over: make it again in the "+x.dst.Driver()+" library (Share on the album or photos); its address changes")
 			continue
 		}
 		if err := li.ImportSharedLink(x.ctx, l); err != nil {

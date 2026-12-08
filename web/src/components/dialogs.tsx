@@ -54,7 +54,7 @@ export function AlbumPicker({ ids, onClose, onDone }: { ids: string[]; onClose: 
 }
 
 const EXPIRY = [
-  { value: 1, label: 'In 24 hours' }, { value: 7, label: 'In 7 days' }, { value: 30, label: 'In 30 days' }, { value: 0, label: 'Never' },
+  { value: 1, label: 'In 24 hours' }, { value: 7, label: 'In 7 days' }, { value: 30, label: 'In 30 days' }, { value: 90, label: 'In 3 months' }, { value: 365, label: 'In a year' },
 ]
 
 export function ShareDialog({ albumId, ids, onClose }: { albumId?: string; ids?: string[]; onClose: () => void }) {
@@ -74,7 +74,7 @@ export function ShareDialog({ albumId, ids, onClose }: { albumId?: string; ids?:
     try {
       const v = await photos.createLink({
         ...(albumId ? { album_id: albumId } : { ids }),
-        label, password: password || undefined, expires_at: days ? new Date(Date.now() + days * 86400000).toISOString() : undefined,
+        label, password: password || undefined, expires_at: new Date(Date.now() + days * 86400000 - 60000).toISOString(), // every link expires
         allow_download: allowDownload, show_metadata: showMetadata,
       })
       setUrl(v.url || ''); bump()
@@ -97,10 +97,12 @@ export function ShareDialog({ albumId, ids, onClose }: { albumId?: string; ids?:
           <Field label="Label"><input value={label} onChange={e => setLabel(e.target.value)} placeholder="A weekend to remember" /></Field>
           <div className="two-col">
             <Field label="Expires" group><Select value={days} options={EXPIRY} onChange={setDays} label="Expires" /></Field>
-            <Field label="Password (optional)"><input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="new-password" /></Field>
+            <Field label="Password (optional)"><input type="password" value={password} onChange={e => setPassword(e.target.value)} autoComplete="new-password" placeholder="8 characters or more" minLength={8} maxLength={72} /></Field>
           </div>
           <div className="switch-line"><span className="grow">Allow downloads</span><Switch checked={allowDownload} onChange={setAllowDownload} label="Allow downloads" /></div>
+          {allowDownload && <p className="muted small">Downloads are the original files, with everything the camera recorded, including where they were taken.</p>}
           <div className="switch-line"><span className="grow">Include photo details and locations</span><Switch checked={showMetadata} onChange={setShowMetadata} label="Include photo details and locations" /></div>
+          <p className="muted small">You can switch the link off at any time under Sharing.</p>
           {err && <div className="callout danger"><Icon name="alert" size={15} /><span>{err}</span></div>}
         </div>
       )}

@@ -140,6 +140,8 @@ func (s *Service) purge(ctx context.Context, ids []string) (int, error) {
 				return err
 			}
 			files = append(files, p, thumbPath(owner, id, "thumbnail"), thumbPath(owner, id, "preview"), thumbPath(owner, id, "fullsize"))
+			files = append(files, editedPaths(owner, id)...)
+			files = append(files, sharedVideoPath(owner, id))
 			if enc != "" {
 				files = append(files, enc)
 			}

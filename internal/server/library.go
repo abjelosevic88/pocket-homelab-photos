@@ -153,8 +153,9 @@ func (s *Server) openNative(ctx context.Context) error {
 		tz = time.UTC
 	}
 	svc, err := native.Open(native.Options{Dir: s.cfg.LibraryDir, W: s.store.DB, R: s.store.Read, Log: s.log, Timezone: tz, TrashFor: s.cfg.TrashFor,
-		Workers: native.Workers{Metadata: s.cfg.NativeMetaJobs, Thumbnail: s.cfg.NativeThumbJobs, Video: s.cfg.NativeVideoJobs},
-		Video:   native.VideoOptions{Height: s.cfg.NativeVideoMax, Accel: s.cfg.NativeVideoAccel}})
+		Workers:   native.Workers{Metadata: s.cfg.NativeMetaJobs, Thumbnail: s.cfg.NativeThumbJobs, Video: s.cfg.NativeVideoJobs},
+		Video:     native.VideoOptions{Height: s.cfg.NativeVideoMax, Accel: s.cfg.NativeVideoAccel},
+		PublicURL: s.cfg.BaseURL, ShareURL: s.cfg.ShareURL, LinkKey: s.linkKey()})
 	if err != nil {
 		return err
 	}

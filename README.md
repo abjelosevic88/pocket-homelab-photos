@@ -94,7 +94,9 @@ versions are tested, and how to roll an Immich update back: [docs/immich-version
 the catalog in SQLite, thumbnails and video made by libvips and ffmpeg, Live Photos and motion photos paired
 ([docs/native-library.md](docs/native-library.md)). Phones back up to either kind of library through a WebDAV inbox
 that PhotoSync and similar apps understand ([docs/phone-backup.md](docs/phone-backup.md)), and backups are taken at one
-point in time ([docs/backups.md](docs/backups.md)). Albums can be shared with other people on the same Photos, place
+point in time ([docs/backups.md](docs/backups.md)). Albums can be shared with other people on the same Photos or
+with anyone through a link that always expires and can be revoked at once ([docs/sharing.md](docs/sharing.md));
+the viewer's crop, rotate and mirror never touch the original. Place
 names come from an offline GeoNames list, and search falls back to names, places, cameras, descriptions, albums and
 people. Smart search (in English or 50+ other languages), faces, text in photos and duplicates come with a small ML
 add-on of its own (`COMPOSE_PROFILES=ml`, about 1.5 GB of memory while it works, 100 MB idle, an Intel GPU if you

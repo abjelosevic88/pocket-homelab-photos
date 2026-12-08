@@ -7,7 +7,8 @@ All configuration comes from environment variables. Credentials never belong in 
 | `HOST`, `PORT` | `0.0.0.0`, `8080` | HTTP listener |
 | `DATA_DIR` | `./data` | Persistent account database, encryption key and Core registration |
 | `DB_PATH` | `DATA_DIR/pocket-photos.db` | SQLite database |
-| `BASE_URL` | empty | Browser URL; required for OIDC callback registration |
+| `BASE_URL` | empty | Browser URL; required for OIDC callback registration, and the address of shared links of the Pocket library |
+| `SHARE_URL` | `BASE_URL` | Where shared links of the Pocket library are opened, when that is another address (e.g. a proxy on the internet that lets only `/s/` through: see [sharing.md](sharing.md)) |
 | `IMMICH_URL` | empty | Trusted server address for direct account connections; optional `/api` suffix |
 | `IMMICH_PUBLIC_URL` | empty | Immich browser URL used to open sharing links |
 | `IMMICH_BUNDLED` | off (`auto` with the sample compose file's `immich` profile) | `auto`: a fresh Immich at `IMMICH_URL` (the sample's `immich` profile) gets its administrator from the app (`pocket-photos@pocket.invalid`, password sealed in `data/`), and everyone gets their own Immich account plus an API key on first use. An Immich that already has an administrator is left alone and people connect their own accounts. `true`: always the bundled one. |

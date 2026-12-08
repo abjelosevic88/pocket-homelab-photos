@@ -92,7 +92,7 @@ func (s *Server) handleConnection(w http.ResponseWriter, r *http.Request) {
 	u := userFrom(r.Context())
 	if s.driver() == library.DriverNative {
 		out := map[string]any{"connected": s.native != nil, "via": "native", "driver": s.driver(), "core": s.core.Configured(),
-			"user": map[string]any{"name": u.Name, "email": u.Email}}
+			"user": map[string]any{"name": u.Name, "email": u.Email}, "public_url": firstNonEmpty(s.cfg.ShareURL, s.cfg.BaseURL)}
 		if s.native == nil {
 			out["message"] = errNoNative.Error()
 		}

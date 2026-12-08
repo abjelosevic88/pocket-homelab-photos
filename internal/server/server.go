@@ -205,7 +205,8 @@ func (s *Server) Router() http.Handler {
 	r.Get("/pocket-ask.js", s.core.AskWidget("photos"))
 	r.Get("/app-signin", s.handleAppSignin) // the iPhone app's sign-in (app_signin.go)
 	r.Post("/app-signin", s.handleAppSigninAllow)
-	s.davRoutes(r) // the phone inbox (inbox.go): its own sign-in, never a cookie
+	s.davRoutes(r)   // the phone inbox (inbox.go): its own sign-in, never a cookie
+	s.shareRoutes(r) // shared links of the Pocket library (share.go): open to anyone with the key
 	r.Route("/api/v1", func(r chi.Router) {
 		r.Use(s.writeGate) // a switch between libraries pauses changes for a few minutes (libmove.go)
 		r.Get("/auth/status", s.handleAuthStatus)
@@ -291,7 +292,8 @@ func (s *Server) security(next http.Handler) http.Handler {
 			if origin := r.Header.Get("Origin"); origin != "" {
 				u, e := url.Parse(origin)
 				base, _ := url.Parse(s.cfg.BaseURL)
-				if e != nil || (u.Host != r.Host && (base == nil || base.Host == "" || u.Host != base.Host)) {
+				share, _ := url.Parse(s.cfg.ShareURL) // shared links' password form, behind a proxy that rewrites Host
+				if e != nil || (u.Host != r.Host && (base == nil || base.Host == "" || u.Host != base.Host) && (share == nil || share.Host == "" || u.Host != share.Host)) {
 					writeErr(w, 403, "origin rejected")
 					return
 				}

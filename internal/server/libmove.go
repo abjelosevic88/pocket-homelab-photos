@@ -208,9 +208,9 @@ func carries(from, to string) []carryRow {
 	if to == library.DriverNative {
 		rows = append(rows,
 			carryRow{"People", "Carried over with their face boxes"},
-			carryRow{"Viewer edits (crop, rotate, mirror)", "An edited copy is stacked on the photo; the edits are kept for a move back"},
-			carryRow{"Shared links", "Not carried: the Pocket library has no shared links yet (listed)"},
-			carryRow{"Smart search, faces of new photos, text in photos", "Need the ML add-on (later); search by words works without it"},
+			carryRow{"Viewer edits (crop, rotate, mirror)", "Put back as edits of the Pocket library; the original stays untouched"},
+			carryRow{"Shared links", "Not carried (listed): make them again, their address changes"},
+			carryRow{"Smart search, faces of new photos, text in photos", "Need the ML add-on; search by words works without it"},
 			carryRow{"Memories", "Made again"})
 	} else {
 		rows = append(rows,
@@ -794,6 +794,12 @@ func (s *Server) cutover(ctx context.Context, m *store.Move) error {
 	}
 	now := time.Now().UTC()
 	sw, keep := now.Format(time.RFC3339), now.Add(time.Duration(s.cfg.MoveKeepDays)*24*time.Hour).Format(time.RFC3339)
+	if m.From == library.DriverNative {
+		// the Pocket library's shared links end with it: a move back mustn't bring them to life again
+		if _, err := s.store.DB.ExecContext(ctx, `DELETE FROM native_links`); err != nil {
+			s.log.Warn("ending the Pocket library's shared links", "error", err)
+		}
+	}
 	m.State, m.SwitchedAt, m.KeepUntil, m.Error = "switched", &sw, &keep, ""
 	m.Step = "switched to " + driverName(m.To)
 	if err := s.store.UpdateMove(ctx, m); err != nil {

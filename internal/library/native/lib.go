@@ -24,7 +24,8 @@ import (
 
 // Features: what the Pocket library does today. Smart search, faces and text
 // in photos come with the ML add-on, each switched on by itself (ml.go);
-// shared links and the viewer's reversible edits aren't built yet.
+// shared links need the secret key and an address (links.go), the viewer's
+// reversible edits libvips (edits.go).
 func (l *Lib) Features(ctx context.Context) (library.Features, error) {
 	f := library.Features{Contract: core.PhotosContract, Driver: library.DriverNative, Features: map[string]library.Feature{
 		core.PhotoFeatureSmartSearch: l.s.mlFeature(ctx, jobEmbed),
@@ -32,13 +33,24 @@ func (l *Lib) Features(ctx context.Context) (library.Features, error) {
 		core.PhotoFeatureOCR:         l.s.mlFeature(ctx, jobOCR),
 		core.PhotoFeatureMemories:    {Status: core.PhotoFeatureOK},
 		core.PhotoFeatureMap:         {Status: core.PhotoFeatureOK},
-		core.PhotoFeatureSharedLinks: {Status: core.PhotoFeatureUnsupported, Reason: "The Pocket library has no shared links yet"},
-		core.PhotoFeatureViewerEdits: {Status: core.PhotoFeatureUnsupported, Reason: "The Pocket library has no reversible edits yet; Photo Lab's edits work"},
+		core.PhotoFeatureSharedLinks: errFeature(l.s.linksOn()),
+		core.PhotoFeatureViewerEdits: errFeature(l.s.canEdit()),
 		core.PhotoFeatureStacks:      {Status: core.PhotoFeatureOK},
 		core.PhotoFeaturePhoneBackup: {Status: core.PhotoFeatureOK, Reason: "Phone backup through the WebDAV inbox"},
 		core.PhotoFeatureTrash:       {Status: core.PhotoFeatureOK},
 	}}
 	return f, nil
+}
+
+// errFeature is a feature that works unless err says why not.
+func errFeature(err error) library.Feature {
+	switch {
+	case err == nil:
+		return library.Feature{Status: core.PhotoFeatureOK}
+	case errors.Is(err, library.ErrUnavailable):
+		return library.Feature{Status: core.PhotoFeatureUnavailable, Reason: err.Error()}
+	}
+	return library.Feature{Status: core.PhotoFeatureUnsupported, Reason: err.Error()}
 }
 
 func (l *Lib) Stats(ctx context.Context) (*library.Stats, error) {
@@ -557,7 +569,27 @@ func (l *Lib) Media(ctx context.Context, id string, kind library.MediaKind, o li
 	if err != nil {
 		return nil, err
 	}
+	return l.s.media(ctx, a, kind, o.Edited)
+}
+
+// media opens a file of an asset the caller may see: its original, playable
+// video or a picture (the edited one when it has edits and edited is true).
+func (s *Service) media(ctx context.Context, a *row, kind library.MediaKind, edited bool) (*library.Media, error) {
 	var rel, mime, name string
+	var err error
+	if edited && a.Edited && a.Kind == "image" {
+		switch kind {
+		case library.MediaThumbnail, library.MediaPreview, library.MediaFullsize:
+			if rel, err = s.editedPicture(ctx, a, string(kind)); err != nil {
+				return nil, err
+			}
+			mime = "image/jpeg"
+			if kind == library.MediaThumbnail {
+				mime = "image/webp"
+			}
+			return s.openMedia(rel, mime, "", kind)
+		}
+	}
 	switch kind {
 	case library.MediaOriginal:
 		rel, mime, name = a.Path, a.Mime, a.Name
@@ -582,7 +614,7 @@ func (l *Lib) Media(ctx context.Context, id string, kind library.MediaKind, o li
 		} else if a.Kind == "video" {
 			rel, mime = thumbPath(a.Owner, a.ID, "preview"), "image/jpeg"
 		} else {
-			if rel, err = l.s.fullsize(ctx, a); err != nil {
+			if rel, err = s.fullsize(ctx, a); err != nil {
 				return nil, err
 			}
 			mime = "image/jpeg"
@@ -590,10 +622,14 @@ func (l *Lib) Media(ctx context.Context, id string, kind library.MediaKind, o li
 	default:
 		return nil, library.Errorf(library.ErrInvalid, "unknown size")
 	}
-	f, err := os.Open(l.s.abs(rel))
+	return s.openMedia(rel, mime, name, kind)
+}
+
+func (s *Service) openMedia(rel, mime, name string, kind library.MediaKind) (*library.Media, error) {
+	f, err := os.Open(s.abs(rel))
 	if errors.Is(err, os.ErrNotExist) {
 		if kind == library.MediaThumbnail || kind == library.MediaPreview {
-			l.s.Kick() // its pictures aren't made yet
+			s.Kick() // its pictures aren't made yet
 			return nil, library.Errorf(library.ErrNotFound, "the picture isn't ready yet")
 		}
 		return nil, library.Errorf(library.ErrNotFound, "the file is missing")
@@ -659,23 +695,35 @@ func (l *Lib) Download(ctx context.Context, ids []string) (*library.Media, error
 		}
 		list = append(list, a)
 	}
+	return l.s.zipOf(list), nil
+}
+
+// zipOf is a ZIP of the originals of assets, written while it is sent.
+func (s *Service) zipOf(list []*row) *library.Media { return s.zipNamed(list, nil) }
+
+// zipNamed is zipOf with the entries' names chosen (nil: the files' own).
+func (s *Service) zipNamed(list []*row, names []string) *library.Media {
 	pr, pw := io.Pipe()
 	go func() {
 		zw := zip.NewWriter(pw)
 		used := map[string]int{}
 		var err error
-		for _, a := range list {
+		for i, a := range list {
 			name := a.Name
-			if n := used[strings.ToLower(name)]; n > 0 {
-				name = fmt.Sprintf("%s+%d%s", strings.TrimSuffix(name, path.Ext(name)), n, path.Ext(name))
+			if names != nil {
+				name = names[i]
 			}
-			used[strings.ToLower(a.Name)]++
+			own := name
+			if n := used[strings.ToLower(own)]; n > 0 {
+				name = fmt.Sprintf("%s+%d%s", strings.TrimSuffix(own, path.Ext(own)), n, path.Ext(own))
+			}
+			used[strings.ToLower(own)]++
 			var w io.Writer
 			if w, err = zw.CreateHeader(&zip.FileHeader{Name: name, Method: zip.Store, Modified: parseClock(a.SortAt)}); err != nil {
 				break
 			}
 			var f *os.File
-			if f, err = os.Open(l.s.abs(a.Path)); err != nil {
+			if f, err = os.Open(s.abs(a.Path)); err != nil {
 				break
 			}
 			_, err = io.Copy(w, f)
@@ -691,7 +739,7 @@ func (l *Lib) Download(ctx context.Context, ids []string) (*library.Media, error
 	}()
 	h := http.Header{}
 	h.Set("Content-Type", "application/zip")
-	return &library.Media{Status: 200, Header: h, Body: pr}, nil
+	return &library.Media{Status: 200, Header: h, Body: pr}
 }
 
 func parseClock(s string) time.Time {
@@ -820,21 +868,6 @@ func contains(v []string, s string) bool {
 		}
 	}
 	return false
-}
-
-func (l *Lib) Edits(ctx context.Context, id string) ([]library.Edit, error) {
-	if _, err := l.asset(ctx, id); err != nil {
-		return nil, err
-	}
-	return []library.Edit{}, nil
-}
-
-func (l *Lib) SetEdits(ctx context.Context, id string, edits []library.Edit) error {
-	return library.Errorf(library.ErrNotSupported, "The Pocket library has no reversible edits yet")
-}
-
-func (l *Lib) ClearEdits(ctx context.Context, id string) error {
-	return library.Errorf(library.ErrNotSupported, "The Pocket library has no reversible edits yet")
 }
 
 // ---- albums ----
@@ -1130,18 +1163,6 @@ func (l *Lib) RenamePerson(ctx context.Context, id, name string) (*library.Perso
 }
 
 // ---- shared links (not in the Pocket library yet) ----
-
-func (l *Lib) SharedLinks(ctx context.Context) ([]library.SharedLink, error) {
-	return []library.SharedLink{}, nil
-}
-
-func (l *Lib) CreateSharedLink(ctx context.Context, in library.SharedLinkInput) (*library.SharedLink, error) {
-	return nil, library.Errorf(library.ErrNotSupported, "The Pocket library has no shared links yet")
-}
-
-func (l *Lib) DeleteSharedLink(ctx context.Context, id string) error {
-	return library.Errorf(library.ErrNotSupported, "The Pocket library has no shared links yet")
-}
 
 // Have says which of these SHA-1 checksums this person's library holds.
 func (l *Lib) Have(ctx context.Context, sums []string) (map[string]string, error) {

@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"encoding/json"
 	"errors"
 	"io"
@@ -592,7 +593,16 @@ func (s *Server) handleLibEdits(w http.ResponseWriter, r *http.Request) {
 		s.libFail(w, r, err)
 		return
 	}
-	writeJSON(w, 200, map[string]any{"edits": v})
+	out := map[string]any{"edits": v}
+	// the original's size: crops are measured on it, while the photo's own size is the edited one
+	if o, ok := l.(interface {
+		OriginalSize(ctx context.Context, id string) (int, int, error)
+	}); ok {
+		if w, h, err := o.OriginalSize(r.Context(), id); err == nil && w > 0 && h > 0 {
+			out["width"], out["height"] = w, h
+		}
+	}
+	writeJSON(w, 200, out)
 }
 
 func (s *Server) handleLibSetEdits(w http.ResponseWriter, r *http.Request) {

@@ -47,8 +47,11 @@ type Options struct {
 	Video    VideoOptions
 	TrashFor time.Duration // how long a photo stays in Recently deleted (0: 30 days)
 	Timezone *time.Location
-	// PublicURL is where the app is reached (not used for shared links yet).
-	PublicURL string
+	// PublicURL is where the app is reached; ShareURL where shared links are
+	// opened, when that is another address (a proxy that lets only /s/ in).
+	PublicURL, ShareURL string
+	// LinkKey signs shared links (derived from DATA_DIR/secret.key); without it there are none.
+	LinkKey []byte
 }
 
 // Workers are how many jobs of each kind run at once. Zero picks from the
@@ -77,6 +80,9 @@ type Service struct {
 	trash time.Duration
 	tz    *time.Location
 	tools tools
+
+	linkKey  []byte // shared links (links.go)
+	shareURL string
 
 	zscaleOnce sync.Once // whether ffmpeg can tone-map HDR (render.go), asked once
 	zscale     bool
@@ -110,7 +116,7 @@ func Open(o Options) (*Service, error) {
 	// an upload cut off when the app stopped never made it into the catalog
 	if ents, err := os.ReadDir(filepath.Join(s.dir, ".incoming")); err == nil {
 		for _, e := range ents {
-			_ = os.Remove(filepath.Join(s.dir, ".incoming", e.Name()))
+			_ = os.RemoveAll(filepath.Join(s.dir, ".incoming", e.Name())) // files, and the folders of edits (edits.go)
 		}
 	}
 	if s.tools.exiftool != "" {
@@ -151,7 +157,8 @@ func OpenCatalog(o Options) (*Service, error) {
 	if err != nil {
 		return nil, err
 	}
-	s := &Service{dir: dir, w: o.W, r: o.R, log: o.Log, work: o.Workers, video: o.Video, trash: o.TrashFor, tz: o.Timezone, now: time.Now}
+	s := &Service{dir: dir, w: o.W, r: o.R, log: o.Log, work: o.Workers, video: o.Video, trash: o.TrashFor, tz: o.Timezone, now: time.Now,
+		linkKey: o.LinkKey, shareURL: strings.TrimRight(firstNonEmpty(o.ShareURL, o.PublicURL), "/")}
 	s.tools = findTools()
 	if s.work.Metadata <= 0 || s.work.Thumbnail <= 0 || s.work.Video <= 0 {
 		auto := AutoWorkers(memoryLimit())
@@ -208,6 +215,7 @@ func (s *Service) stamp() string { return s.now().UTC().Format(time.RFC3339Nano)
 // tools are the helper programs the jobs use when they are there.
 type tools struct {
 	vips, exiftool, ffmpeg, ffprobe, dcraw string
+	vipsCLI                                string // vips itself: the viewer's edits (crop, rotate, mirror)
 }
 
 func findTools() tools {
@@ -217,7 +225,7 @@ func findTools() tools {
 		}
 		return ""
 	}
-	return tools{vips: look("vipsthumbnail"), exiftool: look("exiftool"), ffmpeg: look("ffmpeg"), ffprobe: look("ffprobe"), dcraw: look("dcraw_emu")}
+	return tools{vips: look("vipsthumbnail"), exiftool: look("exiftool"), ffmpeg: look("ffmpeg"), ffprobe: look("ffprobe"), dcraw: look("dcraw_emu"), vipsCLI: look("vips")}
 }
 
 // memoryLimit is the container's memory limit in bytes (cgroup v2 or v1), 0 when unknown.

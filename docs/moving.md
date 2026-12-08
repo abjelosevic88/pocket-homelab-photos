@@ -12,7 +12,7 @@ Moving between two Immich servers is not a library move (connect the other Immic
 | Containers | none besides Photos | four more (server, ML, Postgres, Redis), ~2–4 GB memory | none here |
 | Phone backup | Pocket Photos app, or any WebDAV app (PhotoSync, FolderSync) | Immich's phone app, or WebDAV | Immich's phone app, or WebDAV |
 | Faces, smart search, text in photos | names and boxes carried over; the ML add-on reads them again and finds new ones ([ml.md](ml.md)) | Immich's machine learning | Immich's machine learning |
-| Shared links | not yet | yes | yes |
+| Shared links | yes | yes | yes |
 | Backups | Pocket Backups takes the whole library at one point | Photos folder + Immich's database | you back that Immich up |
 | Upgrades | with Pocket Photos | Immich pinned and tested with each release | any version; tested range shown |
 
@@ -68,8 +68,8 @@ compose `immich` profile only decide a fresh one, and once an install has moved 
 | Albums, their people and roles | yes | yes |
 | Stacks | yes | yes |
 | People | names and face boxes | Immich finds faces again; names go back where the boxes match, faces it misses are added by hand (listed) |
-| Viewer edits | an edited copy is stacked on the photo; the edits are kept for the way back | put back as Immich edits |
-| Shared links | not carried (listed) | the ones from before come back |
+| Viewer edits | put back as edits of the Pocket library (the original untouched) | put back as Immich edits |
+| Shared links | not carried (listed): made again by hand, with a new address | the ones from before come back |
 | Memories, smart search | made again | made again by Immich |
 
 `TestLiveImmichMove` (`scripts/immich-live/run.sh move`) rehearses all of this with two people against a real
@@ -118,8 +118,8 @@ pocket-photos move -to native -dry-run -target DIR \
 | Albums | With their IDs, names, descriptions, photos and the people they are shared with (roles kept; by email) |
 | Stacks | With their IDs and top photo; a stack Immich left with one photo is left out (listed) |
 | People | With their IDs, names, birth dates, hidden or not; their face boxes on each photo, read per photo from Immich's `/faces` (its search leaves the boxes out); people Immich's list hides (too few faces) come along when a face points to them; faces on nobody aren't carried (counted in one exception); the ML add-on rebuilds the faces' vectors |
-| Viewer edits | An edited copy stacked on the photo; the edits kept for a move back |
-| Shared links | Not yet (the Pocket library has none): listed as exceptions |
+| Viewer edits | Put back as edits (0.24.0; before, an edited copy was stacked on the photo) |
+| Shared links | Listed as exceptions: make them again (the address changes) |
 | Memories | Made again by the Pocket library |
 | Locked folder | Not read (needs the person's PIN): listed |
 
