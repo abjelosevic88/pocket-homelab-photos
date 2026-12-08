@@ -4,7 +4,8 @@ S18_SRC="${S18_SRC:-$HOME/media/photos/upload/48198b33-d060-4b68-a89a-6f5947b3c0
 S100_SRC="${S100_SRC:-$BENCH_ROOT/s100}"
 POCKET_PORT="${POCKET_PORT:-18461}"
 IMMICH_PORT="${IMMICH_PORT:-18462}"
-POCKET_IMAGE="${POCKET_IMAGE:-pocket-photos:local}"
+# pocket-photos:local was rebuilt as 0.24.0 during the bench; the runs use that image under a fixed tag
+POCKET_IMAGE="${POCKET_IMAGE:-photosbench/pocket-photos:0.24.0}"
 POCKET_ML_IMAGE="${POCKET_ML_IMAGE:-pocket-photos-ml:dev-openvino}"
 IMMICH_SERVER_IMAGE="${IMMICH_SERVER_IMAGE:-ghcr.io/immich-app/immich-server:v3.4.2@sha256:fc880c1bf665b4aab1e74c15e56ab871225989cd546536e6b77e771869af06bd}"
 # Immich publishes no v3.4.2-openvino; the live server runs v3.4.1-openvino (this digest) too.

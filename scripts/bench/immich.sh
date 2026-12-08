@@ -75,8 +75,15 @@ latency() {
   local tok
   tok=$(curl -fsS -H 'Content-Type: application/json' -d "{\"email\":\"$ADMIN_EMAIL\",\"password\":\"$BENCH_PASS\"}" "$URL/api/auth/login" | j 'v["accessToken"]')
   local months cities
+  # the Pocket run's months and places when it ran first; else Immich's own (5 biggest months of at
+  # most 1000, 10 commonest places), which the later Pocket run then takes
   months="${MONTHS:-$(cat "$RESULTS/pocket-$SET/months.txt" 2>/dev/null || true)}"
   cities="${CITIES:-$(cat "$RESULTS/pocket-$SET/cities.txt" 2>/dev/null || true)}"
+  [[ -n "$months" ]] || months=$(psql_ "SELECT string_agg(m, ',') FROM (SELECT to_char(\"localDateTime\", 'YYYY-MM') m, COUNT(1) n FROM asset
+    WHERE \"deletedAt\" IS NULL AND visibility = 'timeline' GROUP BY 1 HAVING COUNT(1) <= 1000 ORDER BY n DESC LIMIT 5) t")
+  [[ -n "$cities" ]] || cities=$(psql_ "SELECT string_agg(city, ',') FROM (SELECT e.city, COUNT(1) n FROM asset_exif e JOIN asset a ON a.id = e.\"assetId\"
+    WHERE e.city IS NOT NULL AND a.visibility = 'timeline' GROUP BY 1 ORDER BY n DESC LIMIT 10) t")
+  echo "$months" >"$OUT/months.txt"; echo "$cities" >"$OUT/cities.txt"
   call GET /search/cities >"$OUT/cities-immich.json" || true
   log "latency: months $months; places $cities"
   python3 "$HERE/latency.py" immich "$URL" "$OUT/latency.json" --key "$(cat "$OUT/apikey")" --bearer "$tok" --months "$months" --cities "$cities" ${NO_ML:+--no-smart}

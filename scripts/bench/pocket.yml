@@ -8,7 +8,7 @@ services:
     container_name: photosbench-pocket-app
     cap_drop: [ALL]
     security_opt: [no-new-privileges:true]
-    mem_limit: 512m
+    mem_limit: ${APP_MEM:-512m}               # as live; APP_MEM for the extra run
     ports:
       - "127.0.0.1:${POCKET_PORT:-18461}:8080"
     environment:
@@ -22,6 +22,9 @@ services:
       WATCH_AFTER: keep                  # the source is read-only and stays as it is
       WATCH_INTERVAL: 10s
       LOG_LEVEL: info
+      NATIVE_METADATA_WORKERS: ${NATIVE_METADATA_WORKERS:-}   # empty: sized from the memory limit
+      NATIVE_THUMBNAIL_WORKERS: ${NATIVE_THUMBNAIL_WORKERS:-}
+      NATIVE_VIDEO_WORKERS: ${NATIVE_VIDEO_WORKERS:-}
     volumes:
       - ${BENCH_DATA:?}:/data
       - ${BENCH_SRC:?}:/watch/bench@bench.local:ro

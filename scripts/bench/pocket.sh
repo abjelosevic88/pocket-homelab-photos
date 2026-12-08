@@ -6,16 +6,20 @@
 #   pocket.sh latency SET    the latency run again on a stack that is up (pocket.sh up SET)
 #   pocket.sh up SET | down SET
 #   NO_ML=1 pocket.sh run SET   the same with smart search, faces and duplicates off and no add-on
+#   VARIANT=w APP_MEM=2g NATIVE_THUMBNAIL_WORKERS=3 … pocket.sh run SET
+#                            an extra run with more memory / workers (results in pocket-SET-w)
 #   pocket.sh wipe SET       delete the run's data (keeps results)
 #
 # SET is s18 or s100. Results go to $RESULTS/pocket-SET/.
 set -euo pipefail
 source "$(dirname "$0")/common.sh"
 cmd="${1:?usage: pocket.sh run|latency|up|down|wipe SET}" SET="${2:?set}"
-DATA="$BENCH_ROOT/native-$SET"
+VARIANT="${VARIANT:-}"
+DATA="$BENCH_ROOT/native-$SET${VARIANT:+-$VARIANT}"
 export BENCH_DATA="$DATA/data" BENCH_SRC="$(src_for "$SET")" ML_MODELS="$BENCH_ROOT/pocket-ml-models"
 export POCKET_PORT POCKET_IMAGE POCKET_ML_IMAGE RENDER_GID
-OUT="$RESULTS/pocket-$SET"
+export APP_MEM="${APP_MEM:-512m}" NATIVE_METADATA_WORKERS="${NATIVE_METADATA_WORKERS:-}" NATIVE_THUMBNAIL_WORKERS="${NATIVE_THUMBNAIL_WORKERS:-}" NATIVE_VIDEO_WORKERS="${NATIVE_VIDEO_WORKERS:-}"
+OUT="$RESULTS/pocket-$SET${VARIANT:+-$VARIANT}"
 URL="http://127.0.0.1:$POCKET_PORT"
 JAR="$OUT/cookies.txt"
 compose() { env -u WATCH_DIR docker compose -f "$HERE/pocket.yml" "$@"; }
@@ -80,6 +84,9 @@ rows = c.execute("SELECT city, COUNT(1) n FROM native_assets WHERE city<>'' AND 
 print(",".join(r[0] for r in rows))
 EOF
 )
+  # the Immich run's months and places when it ran first (S100), so both answer the same questions
+  [[ -s "$RESULTS/immich-$SET/months.txt" ]] && months=$(cat "$RESULTS/immich-$SET/months.txt")
+  [[ -s "$RESULTS/immich-$SET/cities.txt" ]] && cities=$(cat "$RESULTS/immich-$SET/cities.txt")
   echo "$months" >"$OUT/months.txt"; echo "$cities" >"$OUT/cities.txt"
   log "latency: months $months; places $cities"
   python3 "$HERE/latency.py" pocket "$URL" "$OUT/latency.json" --token "$token" \
@@ -91,6 +98,7 @@ case "$cmd" in
   down) sampler_stop || true; compose down ;;
   wipe) compose down 2>/dev/null || true; rm -rf "$DATA"; log "removed $DATA" ;;
   latency) latency ;;
+  disk) disk ;;
   run)
     space_ok
     [[ -e "$DATA" ]] && { log "$DATA exists: wipe it first (pocket.sh wipe $SET)"; exit 1; }
@@ -127,7 +135,8 @@ print("failed" if "failed" in s else "ready" if all(x in ("ready","off") for x i
     python3 - "$OUT/meta.json" <<EOF
 import json, sys
 json.dump({"system": "pocket", "set": "$SET", "t0": $t0, "expected_files": $expected, "image": "$POCKET_IMAGE",
-           "ml_image": "$POCKET_ML_IMAGE", "src": "$BENCH_SRC", "data": "$DATA"}, open(sys.argv[1], "w"), indent=1)
+           "ml_image": "$POCKET_ML_IMAGE", "src": "$BENCH_SRC", "data": "$DATA", "app_mem": "$APP_MEM", "no_ml": "$NO_ML",
+           "workers_env": {"metadata": "$NATIVE_METADATA_WORKERS", "thumbnail": "$NATIVE_THUMBNAIL_WORKERS", "video": "$NATIVE_VIDEO_WORKERS"}}, open(sys.argv[1], "w"), indent=1)
 EOF
     log "import started; polling"
     python3 "$HERE/progress.py" pocket "$OUT/progress.jsonl" "$expected" "$DATA/data/pocket-photos.db" 10 "${LIMIT_S:-21600}" | tee "$OUT/milestones.txt"

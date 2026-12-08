@@ -138,7 +138,7 @@ def main():
                 else:
                     since.pop(k, None)
             f.write(json.dumps({"t": round(t, 3), "r": r, "m": m}) + "\n")
-            if "ml_done" in reached and "processed" in reached:
+            if "ml_done" in reached and ("processed" in reached or os.environ.get("SKIP_VIDEO") == "1"):
                 return
             if t - t0 > limit:
                 print("time limit reached", flush=True)
