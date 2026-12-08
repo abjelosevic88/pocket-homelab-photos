@@ -19,7 +19,7 @@ def hms(s):
 
 
 def gb(b):
-    return "–" if b is None else (f"{b / GB:.2f} GB" if b >= GB / 10 else f"{b / 1024 ** 2:.0f} MB")
+    return "–" if b is None else (f"{b / GB:.2f} GiB" if b >= GB / 10 else f"{b / 1024 ** 2:.0f} MiB")
 
 
 def lat(r, q, auth):

@@ -8,11 +8,10 @@ Rerun (one system at a time, never both; all data under `BENCH_ROOT`, default `/
 scripts/bench/gen-s100.sh                 # S100: 100,000 JPEGs cut from S18 (deterministic: same sources, seed 100)
 scripts/bench/pocket.sh run s18           # Pocket first: it picks the months and places the latency run asks for
 scripts/bench/immich.sh run s18
-scripts/bench/pocket.sh run s100
-scripts/bench/immich.sh run s100
-for r in pocket-s18 immich-s18 pocket-s100 immich-s100; do
-  scripts/bench/analyze.py /mnt/storage/photos-bench/results/$r docs/benchmark-raw/$r.json
-done
+scripts/bench/pocket.sh idle s18; scripts/bench/immich.sh idle s18   # idle after a restart
+scripts/bench/run-all.sh                  # or all of it, in order, detached (S100 as partial runs: PARTIAL_S=3600)
+scripts/bench/analyze.py /mnt/storage/photos-bench/results/pocket-s18 docs/benchmark-raw/pocket-s18.json
+scripts/bench/table.py docs/benchmark-raw s18 s100
 scripts/bench/pocket.sh wipe s18 …        # remove a run's data (results stay)
 ```
 
@@ -25,6 +24,8 @@ scripts/bench/pocket.sh wipe s18 …        # remove a run's data (results stay)
 | `sample.py` | cgroup v2 memory and CPU of every container of a stack, every 2 s |
 | `progress.py` | Polls the catalog; notes when it is browsable, fully processed and when ML is done |
 | `latency.py` | p50/p95 of the same questions on both systems, warm, 200 each |
-| `analyze.py` | One run's raw files to its summary JSON |
+| `analyze.py` | One run's raw files to its summary JSON (milestones recomputed from the raw counts; partial runs extrapolated) |
+| `idle_summary.py`, `live.py` | Idle after a restart; the live containers, read-only |
+| `run-all.sh`, `table.py` | Every run in order; the report's tables |
 
 Nothing writes to `/tmp` (`TMPDIR` points into `BENCH_ROOT/tmp`). The sets are mounted read-only.

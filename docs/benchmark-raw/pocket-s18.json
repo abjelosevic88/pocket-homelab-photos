@@ -1,0 +1,460 @@
+{
+ "system": "pocket",
+ "set": "s18",
+ "meta": {
+  "system": "pocket",
+  "set": "s18",
+  "t0": 1796731586.3768885,
+  "expected_files": 18836,
+  "image": "pocket-photos:local",
+  "ml_image": "pocket-photos-ml:dev-openvino",
+  "src": "/home/abjelosevic88/media/photos/upload/48198b33-d060-4b68-a89a-6f5947b3c0af",
+  "data": "/mnt/storage/photos-bench/native-s18",
+  "t_done": 1796747687.6806195,
+  "t_idle_end": 1796748287.6893928,
+  "image_note": "pocket-photos:local was rebuilt as 0.24.0 at 12:50, before this run started (13:04): the container ran image sha256:10b1c46bdae8 (log: version=0.24.0), later tagged photosbench/pocket-photos:0.24.0",
+  "app_mem": "512m",
+  "workers": {
+   "metadata": 1,
+   "thumbnail": 1,
+   "video": 1
+  }
+ },
+ "milestones_s": {
+  "ingested": 1430.8,
+  "browsable": 12351.1,
+  "processed": 16041.1,
+  "ml_done": 12351.1
+ },
+ "partial": false,
+ "catalog_with_metadata_s": 1680.8,
+ "peak_ram_mb": 1998,
+ "peak_ram_at_s": 4968,
+ "peak_ram_per_container_mb": {
+  "photosbench-pocket-app": 512,
+  "photosbench-pocket-ml": 1486
+ },
+ "peak_anon_mb": 1181,
+ "peak_swap_mb": 604,
+ "peak_cgroup_highwater_sum_mb": 2560,
+ "max_ram_each_container_mb": {
+  "photosbench-pocket-app": 512,
+  "photosbench-pocket-ml": 1510
+ },
+ "cpu_s_import_total": 78879.4,
+ "cpu_s_import_per_container": {
+  "photosbench-pocket-app": 70597.8,
+  "photosbench-pocket-ml": 8281.6
+ },
+ "cpu_s_to_browsable": 66086.2,
+ "idle_ram_mb": 426,
+ "idle_anon_mb": 233,
+ "idle_ram_per_container_mb": {
+  "photosbench-pocket-app": 228,
+  "photosbench-pocket-ml": 198
+ },
+ "idle_cpu_pct_of_one_core": 15.27,
+ "idle_window_s": 298,
+ "empty_stack_ram_mb": 1443,
+ "empty_stack_anon_mb": 700,
+ "empty_stack_ram_per_container_mb": {
+  "photosbench-pocket-app": 9,
+  "photosbench-pocket-ml": 1434
+ },
+ "empty_stack_cpu_pct_of_one_core": 1.27,
+ "empty_stack_window_s": 118,
+ "disk": {
+  "thumbs": 3858673664,
+  "encoded_video": 25678462976,
+  "derived_other": 0,
+  "originals": 82957271040,
+  "db": 109903872,
+  "data_total": 112604315648,
+  "ml_models": 1267544064,
+  "generated": 29647040512
+ },
+ "latency": {
+  "system": "pocket",
+  "base": "http://127.0.0.1:18461",
+  "n": 200,
+  "months": [
+   "2026-08",
+   "2018-07",
+   "2026-11",
+   "2026-10",
+   "2018-03"
+  ],
+  "cities": [
+   "Banja Luka",
+   "Prijedor",
+   "Tolmin",
+   "Jezero",
+   "Tivat",
+   "Zagreb",
+   "Stockholm",
+   "Lamovita",
+   "Trogir",
+   "Bronzani Majdan"
+  ],
+  "smart": [
+   "a dog",
+   "beach at sunset",
+   "snowy mountains",
+   "birthday cake",
+   "a red car",
+   "city street at night",
+   "food on a plate",
+   "people at a party",
+   "forest path",
+   "boat on a lake"
+  ],
+  "auth": {
+   "api_token": {
+    "buckets": {
+     "n": 200,
+     "variants": 1,
+     "p50_ms": 47.16,
+     "p95_ms": 55.18,
+     "p99_ms": 68.09,
+     "mean_ms": 48.69,
+     "max_ms": 80.66,
+     "results_per_variant": [
+      133
+     ],
+     "example": "/api/v1/photos/timeline"
+    },
+    "month": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 6.67,
+     "p95_ms": 9.42,
+     "p99_ms": 11.66,
+     "mean_ms": 6.84,
+     "max_ms": 15.86,
+     "results_per_variant": [
+      421,
+      408,
+      356,
+      351,
+      277
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "from": "2026-08-01T00:00:00Z",
+       "until": "2026-08-31T23:59:59Z",
+       "limit": 1000,
+       "archived": false,
+       "sort": "taken",
+       "order": "desc"
+      }
+     }
+    },
+    "page120": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 2.65,
+     "p95_ms": 3.54,
+     "p99_ms": 4.4,
+     "mean_ms": 2.82,
+     "max_ms": 13.05,
+     "results_per_variant": [
+      120,
+      120,
+      120,
+      120,
+      120
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "before": "2026-09-01T00:00:00Z",
+       "limit": 120,
+       "archived": false,
+       "sort": "taken",
+       "order": "desc"
+      }
+     }
+    },
+    "city": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 12.05,
+     "p95_ms": 23.0,
+     "p99_ms": 26.37,
+     "mean_ms": 12.91,
+     "max_ms": 28.52,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      97,
+      90,
+      78,
+      49,
+      46
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "text": "Banja Luka",
+       "match": "metadata",
+       "limit": 100
+      }
+     }
+    },
+    "city_filter": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 38.05,
+     "p95_ms": 43.69,
+     "p99_ms": 55.25,
+     "mean_ms": 29.37,
+     "max_ms": 56.75,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      91,
+      90,
+      78,
+      49,
+      46
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "city": "Banja Luka",
+       "limit": 100
+      }
+     }
+    },
+    "smart": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 80.95,
+     "p95_ms": 99.64,
+     "p99_ms": 119.81,
+     "mean_ms": 82.9,
+     "max_ms": 265.84,
+     "results_per_variant": [
+      100,
+      9,
+      17,
+      65,
+      100,
+      41,
+      100,
+      100,
+      100,
+      15
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "text": "a dog",
+       "match": "smart",
+       "limit": 100
+      }
+     }
+    }
+   },
+   "session_cookie": {
+    "buckets": {
+     "n": 200,
+     "variants": 1,
+     "p50_ms": 44.69,
+     "p95_ms": 52.69,
+     "p99_ms": 64.35,
+     "mean_ms": 45.77,
+     "max_ms": 80.76,
+     "results_per_variant": [
+      133
+     ],
+     "example": "/api/v1/photos/timeline"
+    },
+    "month": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 5.94,
+     "p95_ms": 8.24,
+     "p99_ms": 9.14,
+     "mean_ms": 6.19,
+     "max_ms": 9.5,
+     "results_per_variant": [
+      421,
+      408,
+      356,
+      351,
+      277
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "from": "2026-08-01T00:00:00Z",
+       "until": "2026-08-31T23:59:59Z",
+       "limit": 1000,
+       "archived": false,
+       "sort": "taken",
+       "order": "desc"
+      }
+     }
+    },
+    "page120": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 2.22,
+     "p95_ms": 2.7,
+     "p99_ms": 3.64,
+     "mean_ms": 2.27,
+     "max_ms": 4.08,
+     "results_per_variant": [
+      120,
+      120,
+      120,
+      120,
+      120
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "before": "2026-09-01T00:00:00Z",
+       "limit": 120,
+       "archived": false,
+       "sort": "taken",
+       "order": "desc"
+      }
+     }
+    },
+    "city": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 11.37,
+     "p95_ms": 21.75,
+     "p99_ms": 23.33,
+     "mean_ms": 12.03,
+     "max_ms": 28.93,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      97,
+      90,
+      78,
+      49,
+      46
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "text": "Banja Luka",
+       "match": "metadata",
+       "limit": 100
+      }
+     }
+    },
+    "city_filter": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 33.48,
+     "p95_ms": 37.14,
+     "p99_ms": 41.19,
+     "mean_ms": 25.52,
+     "max_ms": 44.19,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      91,
+      90,
+      78,
+      49,
+      46
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "city": "Banja Luka",
+       "limit": 100
+      }
+     }
+    },
+    "smart": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 78.21,
+     "p95_ms": 91.07,
+     "p99_ms": 114.3,
+     "mean_ms": 78.46,
+     "max_ms": 124.75,
+     "results_per_variant": [
+      100,
+      9,
+      17,
+      65,
+      100,
+      41,
+      100,
+      100,
+      100,
+      15
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "text": "a dog",
+       "match": "smart",
+       "limit": 100
+      }
+     }
+    }
+   }
+  }
+ },
+ "idle-clean": {
+  "window_s": 298,
+  "per_container": {
+   "photosbench-pocket-app": {
+    "used_mb": 33,
+    "anon_mb": 17,
+    "cpu_pct_of_one_core": 0.78
+   },
+   "photosbench-pocket-ml": {
+    "used_mb": 216,
+    "anon_mb": 113,
+    "cpu_pct_of_one_core": 1.09
+   }
+  },
+  "used_mb": 249,
+  "anon_mb": 130,
+  "cpu_pct_of_one_core": 1.87
+ },
+ "final_counts": {
+  "assets": 18837,
+  "photos": 14891,
+  "status": {
+   "ready": 18837
+  },
+  "thumbs": 18837,
+  "no_thumb_ok": 0,
+  "videos_encoded": 4653,
+  "jobs": {},
+  "ml": {
+   "duplicates": 15135,
+   "embed": 15136,
+   "faces": 15136
+  },
+  "faces": 8277,
+  "people": 371,
+  "watch_done": 18837,
+  "watch_err": 0
+ }
+}
