@@ -467,9 +467,13 @@ func (s *Service) pair(ctx context.Context, a *row) {
 	}
 	if match == "" {
 		stem := strings.TrimSuffix(a.Name, path.Ext(a.Name))
+		// the range on lower(name) finds the names in the index (native_assets_stem):
+		// the LIKE alone read every photo of the person, for every photo read
+		low := asciiLower(stem)
 		rows, err := s.w.QueryContext(ctx, `SELECT `+rowCols+` FROM native_assets a WHERE a.owner_id=? AND a.kind=? AND a.id<>? AND a.status<>'new'
-			AND a.live_of IS NULL AND a.live_video_id IS NULL AND a.derived_from IS NULL AND a.name LIKE ? ESCAPE '\'`,
-			a.Owner, other, a.ID, likeEscape(stem)+".%")
+			AND a.live_of IS NULL AND a.live_video_id IS NULL AND a.derived_from IS NULL AND a.name LIKE ? ESCAPE '\'
+			AND lower(a.name) >= ? AND lower(a.name) < ?`,
+			a.Owner, other, a.ID, likeEscape(stem)+".%", low+".", low+"/")
 		if err != nil {
 			return
 		}
@@ -585,7 +589,7 @@ func (s *Service) extractMotion(ctx context.Context, a *row, x exifData) error {
 	}
 	// an asset made for this picture before (the job ran again) is linked, not made twice
 	var have string
-	_ = s.w.QueryRowContext(ctx, `SELECT id FROM native_assets WHERE derived_from=?`, a.ID).Scan(&have)
+	_ = s.w.QueryRowContext(ctx, `SELECT id FROM native_assets WHERE derived_from=? AND derived_from IS NOT NULL`, a.ID).Scan(&have)
 	if have != "" {
 		s.link(ctx, a.ID, have, true)
 		return nil
@@ -907,4 +911,15 @@ func (s *Service) CatchUp(ctx context.Context, full bool) {
 		}
 	}
 	s.Kick()
+}
+
+// asciiLower lowers A-Z only, as SQLite's lower() and LIKE do.
+func asciiLower(s string) string {
+	b := []byte(s)
+	for i, c := range b {
+		if 'A' <= c && c <= 'Z' {
+			b[i] = c + 'a' - 'A'
+		}
+	}
+	return string(b)
 }

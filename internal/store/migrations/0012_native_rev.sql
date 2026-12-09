@@ -102,3 +102,10 @@ CREATE INDEX native_assets_visible ON native_assets(owner_id, substr(sort_at,1,7
 -- first queued one is it.
 DROP INDEX native_jobs_next;
 CREATE INDEX native_jobs_queue ON native_jobs(kind, state, id);
+
+-- Reading a photo's metadata looked for its Live Photo half by file name with
+-- a LIKE that read every photo of the person (34 ms at 100,000, on the
+-- writer, for every photo), and for a motion photo's video by derived_from
+-- with no index (18 ms): an import slowed as the library grew.
+CREATE INDEX native_assets_stem ON native_assets(owner_id, lower(name));
+CREATE INDEX native_assets_derived ON native_assets(derived_from) WHERE derived_from IS NOT NULL;

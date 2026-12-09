@@ -204,3 +204,32 @@ func TestSameBytesAtOnceAreOnePhoto(t *testing.T) {
 		t.Fatalf("%d originals on disk: %v", len(o), o)
 	}
 }
+
+// A Live Photo's halves without a ContentIdentifier pair by file name, in
+// any case (the index on lower(name) must not lose a pair the LIKE found),
+// and not with a name that only starts the same.
+func TestLivePairsByNameInAnyCase(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	put := func(name, kind string) string {
+		id := NewID()
+		if _, err := e.st.DB.Exec(`INSERT INTO native_assets(id, owner_id, checksum, path, name, kind, size, sort_at, added_at, status, duration_ms) VALUES(?,?,?,?,?,?,1,'2024-01-01T10:00:00','x','ready',2500)`,
+			id, e.a.u.ID, id, "originals/"+id, name, kind); err != nil {
+			t.Fatal(err)
+		}
+		return id
+	}
+	img := put("IMG_0042.JPG", "image")
+	put("IMG_00421.mov", "video") // starts the same: not its half
+	vid := put("img_0042.mov", "video")
+	r, err := e.svc.get(ctx, e.st.DB, vid)
+	if err != nil {
+		t.Fatal(err)
+	}
+	e.svc.pair(ctx, r)
+	var liveOf string
+	_ = e.st.DB.QueryRow(`SELECT COALESCE(live_of,'') FROM native_assets WHERE id=?`, vid).Scan(&liveOf)
+	if liveOf != img {
+		t.Fatalf("the video is the half of %q, want %q", liveOf, img)
+	}
+}

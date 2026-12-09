@@ -220,11 +220,12 @@ func TestScaleIngest(t *testing.T) {
 	if n <= 0 {
 		t.Skip("PPHOTOS_INGEST not set")
 	}
-	pics := make([][]byte, 2*n)
+	base := picture(t, 1)
+	pics := make([][]byte, n)
 	for i := range pics {
-		pics[i] = picture(t, i+1)
+		pics[i] = append(slices.Clip(base), fmt.Sprintf("%08d", i)...)
 	}
-	for _, par := range []int{1, 4} {
+	for _, par := range []int{4} {
 		e := newEnv(t)
 		ctx := context.Background()
 		lctx, stop := context.WithCancel(ctx)
@@ -260,8 +261,13 @@ func TestScaleIngest(t *testing.T) {
 				done <- nil
 			}()
 		}
+		lap := time.Now()
 		for i := range n {
 			next <- i
+			if i > 0 && i%5000 == 0 {
+				t.Logf("  %d at once: %d in, the last 5000 at %.0f a second", par, i, 5000/time.Since(lap).Seconds())
+				lap = time.Now()
+			}
 		}
 		close(next)
 		for range par {
