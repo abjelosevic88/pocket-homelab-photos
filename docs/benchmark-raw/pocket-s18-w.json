@@ -1,0 +1,436 @@
+{
+ "system": "pocket",
+ "set": "s18",
+ "meta": {
+  "system": "pocket",
+  "set": "s18",
+  "t0": 1796793126.855611,
+  "expected_files": 18851,
+  "image": "photosbench/pocket-photos:0.24.0",
+  "ml_image": "pocket-photos-ml:dev-openvino",
+  "src": "/home/abjelosevic88/media/photos/upload/48198b33-d060-4b68-a89a-6f5947b3c0af",
+  "data": "/mnt/storage/photos-bench/native-s18-w",
+  "app_mem": "2g",
+  "no_ml": "",
+  "workers_env": {
+   "metadata": "5",
+   "thumbnail": "3",
+   "video": "1"
+  },
+  "t_done": 1796814728.0863993,
+  "t_idle_end": 1796815328.0968118
+ },
+ "milestones_s": {},
+ "partial": true,
+ "catalog_with_metadata_s": null,
+ "peak_ram_mb": 3781,
+ "peak_ram_at_s": 3262,
+ "peak_ram_per_container_mb": {
+  "photosbench-pocket-app": 1988,
+  "photosbench-pocket-ml": 1793
+ },
+ "peak_anon_mb": 1375,
+ "peak_swap_mb": 343,
+ "peak_cgroup_highwater_sum_mb": 4096,
+ "max_ram_each_container_mb": {
+  "photosbench-pocket-app": 2048,
+  "photosbench-pocket-ml": 1807
+ },
+ "cpu_s_import_total": 82354.1,
+ "cpu_s_import_per_container": {
+  "photosbench-pocket-app": 74289.3,
+  "photosbench-pocket-ml": 8064.8
+ },
+ "idle_ram_mb": 613,
+ "idle_anon_mb": 221,
+ "idle_ram_per_container_mb": {
+  "photosbench-pocket-app": 436,
+  "photosbench-pocket-ml": 177
+ },
+ "idle_cpu_pct_of_one_core": 15.33,
+ "idle_window_s": 298,
+ "empty_stack_ram_mb": 1497,
+ "empty_stack_anon_mb": 714,
+ "empty_stack_ram_per_container_mb": {
+  "photosbench-pocket-app": 11,
+  "photosbench-pocket-ml": 1486
+ },
+ "empty_stack_cpu_pct_of_one_core": 1.1,
+ "empty_stack_window_s": 118,
+ "disk": {
+  "thumbs": 3860324352,
+  "encoded_video": 25694343168,
+  "derived_other": 0,
+  "originals": 82994896896,
+  "db": 112156672,
+  "data_total": 112661725184,
+  "ml_models": 1267544064,
+  "generated": 29666824192
+ },
+ "latency": {
+  "system": "pocket",
+  "base": "http://127.0.0.1:18461",
+  "n": 200,
+  "months": [
+   "2026-08",
+   "2018-07",
+   "2026-11",
+   "2026-10",
+   "2018-03"
+  ],
+  "cities": [
+   "Banja Luka",
+   "Prijedor",
+   "Tolmin",
+   "Jezero",
+   "Tivat",
+   "Zagreb",
+   "Stockholm",
+   "Lamovita",
+   "Trogir",
+   "Bronzani Majdan"
+  ],
+  "smart": [
+   "a dog",
+   "beach at sunset",
+   "snowy mountains",
+   "birthday cake",
+   "a red car",
+   "city street at night",
+   "food on a plate",
+   "people at a party",
+   "forest path",
+   "boat on a lake"
+  ],
+  "auth": {
+   "api_token": {
+    "buckets": {
+     "n": 200,
+     "variants": 1,
+     "p50_ms": 48.58,
+     "p95_ms": 61.3,
+     "p99_ms": 67.78,
+     "mean_ms": 50.4,
+     "max_ms": 70.75,
+     "results_per_variant": [
+      133
+     ],
+     "example": "/api/v1/photos/timeline"
+    },
+    "month": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 6.51,
+     "p95_ms": 9.45,
+     "p99_ms": 16.06,
+     "mean_ms": 6.76,
+     "max_ms": 18.23,
+     "results_per_variant": [
+      421,
+      408,
+      356,
+      351,
+      277
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "from": "2026-08-01T00:00:00Z",
+       "until": "2026-08-31T23:59:59Z",
+       "limit": 1000,
+       "archived": false,
+       "sort": "taken",
+       "order": "desc"
+      }
+     }
+    },
+    "page120": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 2.59,
+     "p95_ms": 3.2,
+     "p99_ms": 3.95,
+     "mean_ms": 2.64,
+     "max_ms": 5.03,
+     "results_per_variant": [
+      120,
+      120,
+      120,
+      120,
+      120
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "before": "2026-09-01T00:00:00Z",
+       "limit": 120,
+       "archived": false,
+       "sort": "taken",
+       "order": "desc"
+      }
+     }
+    },
+    "city": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 12.23,
+     "p95_ms": 23.23,
+     "p99_ms": 26.37,
+     "mean_ms": 13.06,
+     "max_ms": 28.34,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      97,
+      90,
+      78,
+      49,
+      46
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "text": "Banja Luka",
+       "match": "metadata",
+       "limit": 100
+      }
+     }
+    },
+    "city_filter": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 40.45,
+     "p95_ms": 48.13,
+     "p99_ms": 57.4,
+     "mean_ms": 31.4,
+     "max_ms": 59.99,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      91,
+      90,
+      78,
+      49,
+      46
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "city": "Banja Luka",
+       "limit": 100
+      }
+     }
+    },
+    "smart": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 84.07,
+     "p95_ms": 106.51,
+     "p99_ms": 113.62,
+     "mean_ms": 85.29,
+     "max_ms": 131.49,
+     "results_per_variant": [
+      100,
+      9,
+      17,
+      65,
+      100,
+      41,
+      100,
+      100,
+      100,
+      15
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "text": "a dog",
+       "match": "smart",
+       "limit": 100
+      }
+     }
+    }
+   },
+   "session_cookie": {
+    "buckets": {
+     "n": 200,
+     "variants": 1,
+     "p50_ms": 43.54,
+     "p95_ms": 50.24,
+     "p99_ms": 60.12,
+     "mean_ms": 44.36,
+     "max_ms": 61.18,
+     "results_per_variant": [
+      133
+     ],
+     "example": "/api/v1/photos/timeline"
+    },
+    "month": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 6.26,
+     "p95_ms": 9.5,
+     "p99_ms": 17.76,
+     "mean_ms": 7.26,
+     "max_ms": 122.54,
+     "results_per_variant": [
+      421,
+      408,
+      356,
+      351,
+      277
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "from": "2026-08-01T00:00:00Z",
+       "until": "2026-08-31T23:59:59Z",
+       "limit": 1000,
+       "archived": false,
+       "sort": "taken",
+       "order": "desc"
+      }
+     }
+    },
+    "page120": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 2.52,
+     "p95_ms": 2.88,
+     "p99_ms": 3.18,
+     "mean_ms": 2.55,
+     "max_ms": 6.95,
+     "results_per_variant": [
+      120,
+      120,
+      120,
+      120,
+      120
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "before": "2026-09-01T00:00:00Z",
+       "limit": 120,
+       "archived": false,
+       "sort": "taken",
+       "order": "desc"
+      }
+     }
+    },
+    "city": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 11.07,
+     "p95_ms": 21.22,
+     "p99_ms": 22.1,
+     "mean_ms": 11.62,
+     "max_ms": 26.01,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      97,
+      90,
+      78,
+      49,
+      46
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "text": "Banja Luka",
+       "match": "metadata",
+       "limit": 100
+      }
+     }
+    },
+    "city_filter": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 34.54,
+     "p95_ms": 40.12,
+     "p99_ms": 43.0,
+     "mean_ms": 26.91,
+     "max_ms": 43.99,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      91,
+      90,
+      78,
+      49,
+      46
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "city": "Banja Luka",
+       "limit": 100
+      }
+     }
+    },
+    "smart": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 78.1,
+     "p95_ms": 96.11,
+     "p99_ms": 106.92,
+     "mean_ms": 79.25,
+     "max_ms": 112.71,
+     "results_per_variant": [
+      100,
+      9,
+      17,
+      65,
+      100,
+      41,
+      100,
+      100,
+      100,
+      15
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "text": "a dog",
+       "match": "smart",
+       "limit": 100
+      }
+     }
+    }
+   }
+  }
+ },
+ "final_counts": {
+  "assets": 18850,
+  "photos": 14900,
+  "status": {
+   "ready": 18850
+  },
+  "thumbs": 18850,
+  "no_thumb_ok": 0,
+  "videos_encoded": 4657,
+  "jobs": {},
+  "ml": {
+   "duplicates": 15547,
+   "embed": 15547,
+   "faces": 15547
+  },
+  "faces": 8419,
+  "people": 378,
+  "watch_done": 18850,
+  "watch_err": 0
+ }
+}

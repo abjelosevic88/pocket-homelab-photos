@@ -1,0 +1,585 @@
+{
+ "system": "immich",
+ "set": "s100",
+ "meta": {
+  "system": "immich",
+  "set": "s100",
+  "t0": 1796766566.659826,
+  "expected_files": 100000,
+  "server_image": "ghcr.io/immich-app/immich-server:v3.4.2@sha256:fc880c1bf665b4aab1e74c15e56ab871225989cd546536e6b77e771869af06bd",
+  "ml_image": "ghcr.io/immich-app/immich-machine-learning:v3-openvino@sha256:97f60b06c5938c326d3ba416bcf24bc94d233f34554c05f3b76336f98ffd5ea9",
+  "src": "/mnt/storage/photos-bench/s100",
+  "data": "/mnt/storage/photos-bench/immich-s100",
+  "library": "9b8b153d-6d4b-4a21-9c7b-16602fde5149",
+  "t_done": 1796770197.322713,
+  "t_idle_end": 1796770197.341396
+ },
+ "milestones_s": {
+  "ingested": 30.1
+ },
+ "partial": true,
+ "catalog_with_metadata_s": 1940.2,
+ "partial_window": {
+  "window_min": 60.0,
+  "at_end": {
+   "total": 100000,
+   "photos": 100000,
+   "thumbs": 18494,
+   "embed": 18494,
+   "faces": 18491
+  },
+  "elapsed_at_end_s": 3630,
+  "thumbs_per_min": 307.5,
+  "embed_per_min": 307.6,
+  "faces_per_min": 307.7,
+  "extrapolated_browsable_s": 19534,
+  "extrapolated_ml_done_s": 19529
+ },
+ "peak_ram_mb": 7982,
+ "peak_ram_at_s": 2612,
+ "peak_ram_per_container_mb": {
+  "photosbench-immich-server": 6297,
+  "photosbench-immich-ml": 1068,
+  "photosbench-immich-db": 578,
+  "photosbench-immich-redis": 40
+ },
+ "peak_anon_mb": 5051,
+ "peak_swap_mb": 2411,
+ "peak_cgroup_highwater_sum_mb": 10606,
+ "max_ram_each_container_mb": {
+  "photosbench-immich-server": 6297,
+  "photosbench-immich-ml": 1742,
+  "photosbench-immich-db": 790,
+  "photosbench-immich-redis": 43
+ },
+ "cpu_s_import_total": 26121.9,
+ "cpu_s_import_per_container": {
+  "photosbench-immich-server": 20546.1,
+  "photosbench-immich-ml": 4321.4,
+  "photosbench-immich-db": 990.4,
+  "photosbench-immich-redis": 264.0
+ },
+ "empty_stack_ram_mb": 2031,
+ "empty_stack_anon_mb": 1743,
+ "empty_stack_ram_per_container_mb": {
+  "photosbench-immich-server": 1317,
+  "photosbench-immich-ml": 127,
+  "photosbench-immich-db": 580,
+  "photosbench-immich-redis": 7
+ },
+ "empty_stack_cpu_pct_of_one_core": 25.51,
+ "empty_stack_window_s": 118,
+ "disk": {
+  "thumbs": 5715611648,
+  "encoded_video": 8192,
+  "postgres_dir": 951316480,
+  "postgres_db_size": 487719715,
+  "upload_other": 32768,
+  "ml_models": 3080146944,
+  "generated": 6666936320
+ },
+ "latency": {
+  "system": "immich",
+  "base": "http://127.0.0.1:18462",
+  "n": 200,
+  "months": [
+   "2010-12",
+   "2019-12",
+   "2024-01",
+   "2019-08",
+   "2016-03"
+  ],
+  "cities": [
+   "Toronto",
+   "Chicago",
+   "Berlin",
+   "Bur Dubai",
+   "Budapest",
+   "Vienna",
+   "Oslo",
+   "Zagreb",
+   "Munich",
+   "Cape Town"
+  ],
+  "smart": [
+   "a dog",
+   "beach at sunset",
+   "snowy mountains",
+   "birthday cake",
+   "a red car",
+   "city street at night",
+   "food on a plate",
+   "people at a party",
+   "forest path",
+   "boat on a lake"
+  ],
+  "auth": {
+   "api_key": {
+    "buckets": {
+     "n": 200,
+     "variants": 1,
+     "p50_ms": 52.39,
+     "p95_ms": 75.89,
+     "p99_ms": 112.1,
+     "mean_ms": 54.66,
+     "max_ms": 121.19,
+     "results_per_variant": [
+      251
+     ],
+     "example": "/api/timeline/buckets?visibility=timeline&isTrashed=false&order=desc"
+    },
+    "month": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 11.76,
+     "p95_ms": 18.0,
+     "p99_ms": 24.96,
+     "mean_ms": 12.2,
+     "max_ms": 40.53,
+     "results_per_variant": [
+      468,
+      463,
+      463,
+      451,
+      450
+     ],
+     "example": "/api/timeline/bucket?timeBucket=2010-12-01&visibility=timeline&isTrashed=false&order=desc"
+    },
+    "month_search": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 38.33,
+     "p95_ms": 64.48,
+     "p99_ms": 82.5,
+     "mean_ms": 41.42,
+     "max_ms": 118.6,
+     "results_per_variant": [
+      467,
+      463,
+      463,
+      452,
+      449
+     ],
+     "example": {
+      "path": "/api/search/metadata",
+      "body": {
+       "filter": {
+        "trashedAt": {
+         "eq": null
+        },
+        "visibility": {
+         "eq": "timeline"
+        },
+        "takenAt": {
+         "gte": "2010-12-01T00:00:00.000Z",
+         "lte": "2010-12-31T23:59:59.000Z"
+        }
+       },
+       "size": 1000,
+       "withExif": true,
+       "orderBy": {
+        "field": "fileCreatedAt",
+        "direction": "desc"
+       }
+      }
+     }
+    },
+    "page120": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 18.61,
+     "p95_ms": 30.21,
+     "p99_ms": 47.5,
+     "mean_ms": 20.55,
+     "max_ms": 91.21,
+     "results_per_variant": [
+      120,
+      120,
+      120,
+      120,
+      120
+     ],
+     "example": {
+      "path": "/api/search/metadata",
+      "body": {
+       "filter": {
+        "trashedAt": {
+         "eq": null
+        },
+        "visibility": {
+         "eq": "timeline"
+        },
+        "takenAt": {
+         "lt": "2011-01-01T00:00:00.000Z"
+        }
+       },
+       "size": 120,
+       "withExif": true,
+       "orderBy": {
+        "field": "fileCreatedAt",
+        "direction": "desc"
+       }
+      }
+     }
+    },
+    "city": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 24.3,
+     "p95_ms": 34.88,
+     "p99_ms": 52.78,
+     "mean_ms": 25.19,
+     "max_ms": 82.68,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "example": {
+      "path": "/api/search/metadata",
+      "body": {
+       "filter": {
+        "trashedAt": {
+         "eq": null
+        },
+        "city": {
+         "eq": "Toronto"
+        }
+       },
+       "size": 100,
+       "withExif": true
+      }
+     }
+    },
+    "smart": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 413.03,
+     "p95_ms": 531.77,
+     "p99_ms": 619.84,
+     "mean_ms": 419.15,
+     "max_ms": 644.93,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "example": {
+      "path": "/api/search/smart",
+      "body": {
+       "query": "a dog",
+       "size": 100,
+       "withExif": true,
+       "filter": {
+        "trashedAt": {
+         "eq": null
+        }
+       }
+      }
+     }
+    }
+   },
+   "session_bearer": {
+    "buckets": {
+     "n": 200,
+     "variants": 1,
+     "p50_ms": 56.25,
+     "p95_ms": 87.61,
+     "p99_ms": 107.28,
+     "mean_ms": 57.94,
+     "max_ms": 119.57,
+     "results_per_variant": [
+      251
+     ],
+     "example": "/api/timeline/buckets?visibility=timeline&isTrashed=false&order=desc"
+    },
+    "month": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 12.48,
+     "p95_ms": 18.1,
+     "p99_ms": 29.94,
+     "mean_ms": 12.82,
+     "max_ms": 37.45,
+     "results_per_variant": [
+      468,
+      463,
+      463,
+      451,
+      450
+     ],
+     "example": "/api/timeline/bucket?timeBucket=2010-12-01&visibility=timeline&isTrashed=false&order=desc"
+    },
+    "month_search": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 39.18,
+     "p95_ms": 75.51,
+     "p99_ms": 104.2,
+     "mean_ms": 43.78,
+     "max_ms": 141.98,
+     "results_per_variant": [
+      467,
+      463,
+      463,
+      452,
+      449
+     ],
+     "example": {
+      "path": "/api/search/metadata",
+      "body": {
+       "filter": {
+        "trashedAt": {
+         "eq": null
+        },
+        "visibility": {
+         "eq": "timeline"
+        },
+        "takenAt": {
+         "gte": "2010-12-01T00:00:00.000Z",
+         "lte": "2010-12-31T23:59:59.000Z"
+        }
+       },
+       "size": 1000,
+       "withExif": true,
+       "orderBy": {
+        "field": "fileCreatedAt",
+        "direction": "desc"
+       }
+      }
+     }
+    },
+    "page120": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 15.58,
+     "p95_ms": 24.45,
+     "p99_ms": 36.45,
+     "mean_ms": 16.67,
+     "max_ms": 50.16,
+     "results_per_variant": [
+      120,
+      120,
+      120,
+      120,
+      120
+     ],
+     "example": {
+      "path": "/api/search/metadata",
+      "body": {
+       "filter": {
+        "trashedAt": {
+         "eq": null
+        },
+        "visibility": {
+         "eq": "timeline"
+        },
+        "takenAt": {
+         "lt": "2011-01-01T00:00:00.000Z"
+        }
+       },
+       "size": 120,
+       "withExif": true,
+       "orderBy": {
+        "field": "fileCreatedAt",
+        "direction": "desc"
+       }
+      }
+     }
+    },
+    "city": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 25.95,
+     "p95_ms": 37.7,
+     "p99_ms": 46.34,
+     "mean_ms": 27.41,
+     "max_ms": 123.17,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "example": {
+      "path": "/api/search/metadata",
+      "body": {
+       "filter": {
+        "trashedAt": {
+         "eq": null
+        },
+        "city": {
+         "eq": "Toronto"
+        }
+       },
+       "size": 100,
+       "withExif": true
+      }
+     }
+    },
+    "smart": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 428.43,
+     "p95_ms": 552.69,
+     "p99_ms": 612.62,
+     "mean_ms": 431.75,
+     "max_ms": 754.11,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "example": {
+      "path": "/api/search/smart",
+      "body": {
+       "query": "a dog",
+       "size": 100,
+       "withExif": true,
+       "filter": {
+        "trashedAt": {
+         "eq": null
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "final_counts": {
+  "queues": {
+   "thumbnailGeneration": {
+    "active": 3,
+    "waiting": 81503,
+    "failed": 0
+   },
+   "metadataExtraction": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "videoConversion": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "faceDetection": {
+    "active": 2,
+    "waiting": 2,
+    "failed": 0
+   },
+   "facialRecognition": {
+    "active": 1,
+    "waiting": 8097,
+    "failed": 0
+   },
+   "smartSearch": {
+    "active": 1,
+    "waiting": 0,
+    "failed": 0
+   },
+   "duplicateDetection": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "backgroundTask": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "storageTemplateMigration": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "migration": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "search": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "sidecar": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "library": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "notifications": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "backupDatabase": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "ocr": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "workflow": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "integrityCheck": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "editor": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   }
+  },
+  "assets": 100000,
+  "visible": 100000,
+  "thumbs": 18494,
+  "metadata": 100000,
+  "smart": 18494,
+  "faces_done": 18491,
+  "faces": 8105,
+  "people": 0,
+  "videos_encoded": 0
+ }
+}

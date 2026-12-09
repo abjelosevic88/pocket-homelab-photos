@@ -1,0 +1,461 @@
+{
+ "system": "pocket",
+ "set": "s100",
+ "meta": {
+  "system": "pocket",
+  "set": "s100",
+  "t0": 1796770605.735179,
+  "expected_files": 100000,
+  "image": "photosbench/pocket-photos:0.24.0",
+  "ml_image": "pocket-photos-ml:dev-openvino",
+  "src": "/mnt/storage/photos-bench/s100",
+  "data": "/mnt/storage/photos-bench/native-s100-w",
+  "app_mem": "2g",
+  "no_ml": "",
+  "workers_env": {
+   "metadata": "5",
+   "thumbnail": "3",
+   "video": "1"
+  },
+  "t_done": 1796792207.1919925,
+  "t_idle_end": 1796792207.2012093
+ },
+ "milestones_s": {
+  "ingested": 20801.0
+ },
+ "partial": true,
+ "catalog_with_metadata_s": 20801.0,
+ "partial_window": {
+  "window_min": 13.3,
+  "at_end": {
+   "total": 100000,
+   "photos": 100000,
+   "thumbs": 70178,
+   "embed": 36566,
+   "faces": 34484
+  },
+  "elapsed_at_end_s": 21601,
+  "thumbs_per_min": 212.7,
+  "embed_per_min": 123.9,
+  "faces_per_min": 116.2,
+  "extrapolated_browsable_s": 30013,
+  "extrapolated_ml_done_s": 55430
+ },
+ "peak_ram_mb": 3396,
+ "peak_ram_at_s": 7454,
+ "peak_ram_per_container_mb": {
+  "photosbench-pocket-app": 2038,
+  "photosbench-pocket-ml": 1358
+ },
+ "peak_anon_mb": 902,
+ "peak_swap_mb": 690,
+ "peak_cgroup_highwater_sum_mb": 4096,
+ "max_ram_each_container_mb": {
+  "photosbench-pocket-app": 2045,
+  "photosbench-pocket-ml": 1522
+ },
+ "cpu_s_import_total": 86926.1,
+ "cpu_s_import_per_container": {
+  "photosbench-pocket-app": 66307.9,
+  "photosbench-pocket-ml": 20618.2
+ },
+ "idle_ram_mb": 2860,
+ "idle_anon_mb": 766,
+ "idle_ram_per_container_mb": {
+  "photosbench-pocket-app": 1650,
+  "photosbench-pocket-ml": 1210
+ },
+ "idle_cpu_pct_of_one_core": 494.48,
+ "idle_window_s": 298,
+ "empty_stack_ram_mb": 1548,
+ "empty_stack_anon_mb": 741,
+ "empty_stack_ram_per_container_mb": {
+  "photosbench-pocket-app": 26,
+  "photosbench-pocket-ml": 1522
+ },
+ "empty_stack_cpu_pct_of_one_core": 1.19,
+ "empty_stack_window_s": 118,
+ "disk": {
+  "thumbs": 16614596608,
+  "encoded_video": 0,
+  "derived_other": 0,
+  "originals": 37857693696,
+  "db": 339480576,
+  "data_total": 54811774976,
+  "ml_models": 1267544064,
+  "generated": 16954077184
+ },
+ "latency": {
+  "system": "pocket",
+  "base": "http://127.0.0.1:18461",
+  "n": 200,
+  "months": [
+   "2010-12",
+   "2019-12",
+   "2024-01",
+   "2019-08",
+   "2016-03"
+  ],
+  "cities": [
+   "Toronto",
+   "Chicago",
+   "Berlin",
+   "Bur Dubai",
+   "Budapest",
+   "Vienna",
+   "Oslo",
+   "Zagreb",
+   "Munich",
+   "Cape Town"
+  ],
+  "smart": [
+   "a dog",
+   "beach at sunset",
+   "snowy mountains",
+   "birthday cake",
+   "a red car",
+   "city street at night",
+   "food on a plate",
+   "people at a party",
+   "forest path",
+   "boat on a lake"
+  ],
+  "auth": {
+   "api_token": {
+    "buckets": {
+     "n": 200,
+     "variants": 1,
+     "p50_ms": 606.81,
+     "p95_ms": 737.62,
+     "p99_ms": 908.82,
+     "mean_ms": 620.99,
+     "max_ms": 1309.02,
+     "results_per_variant": [
+      251
+     ],
+     "example": "/api/v1/photos/timeline"
+    },
+    "month": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 19.5,
+     "p95_ms": 357.54,
+     "p99_ms": 402.48,
+     "mean_ms": 62.28,
+     "max_ms": 420.09,
+     "results_per_variant": [
+      468,
+      463,
+      463,
+      451,
+      450
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "from": "2010-12-01T00:00:00Z",
+       "until": "2010-12-31T23:59:59Z",
+       "limit": 1000,
+       "archived": false,
+       "sort": "taken",
+       "order": "desc"
+      }
+     }
+    },
+    "page120": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 7.98,
+     "p95_ms": 342.65,
+     "p99_ms": 377.87,
+     "mean_ms": 31.46,
+     "max_ms": 470.08,
+     "results_per_variant": [
+      120,
+      120,
+      120,
+      120,
+      120
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "before": "2011-01-01T00:00:00Z",
+       "limit": 120,
+       "archived": false,
+       "sort": "taken",
+       "order": "desc"
+      }
+     }
+    },
+    "city": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 32.87,
+     "p95_ms": 377.97,
+     "p99_ms": 462.44,
+     "mean_ms": 91.43,
+     "max_ms": 638.9,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "text": "Toronto",
+       "match": "metadata",
+       "limit": 100
+      }
+     }
+    },
+    "city_filter": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 48.47,
+     "p95_ms": 375.72,
+     "p99_ms": 427.26,
+     "mean_ms": 118.9,
+     "max_ms": 460.91,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "city": "Toronto",
+       "limit": 100
+      }
+     }
+    },
+    "smart": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 734.69,
+     "p95_ms": 1134.07,
+     "p99_ms": 1290.48,
+     "mean_ms": 775.71,
+     "max_ms": 1416.77,
+     "results_per_variant": [
+      100,
+      17,
+      32,
+      100,
+      100,
+      77,
+      100,
+      100,
+      100,
+      26
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "text": "a dog",
+       "match": "smart",
+       "limit": 100
+      }
+     }
+    }
+   },
+   "session_cookie": {
+    "buckets": {
+     "n": 200,
+     "variants": 1,
+     "p50_ms": 594.15,
+     "p95_ms": 743.54,
+     "p99_ms": 838.5,
+     "mean_ms": 608.94,
+     "max_ms": 984.71,
+     "results_per_variant": [
+      251
+     ],
+     "example": "/api/v1/photos/timeline"
+    },
+    "month": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 20.41,
+     "p95_ms": 370.74,
+     "p99_ms": 413.69,
+     "mean_ms": 63.06,
+     "max_ms": 586.09,
+     "results_per_variant": [
+      468,
+      463,
+      463,
+      451,
+      450
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "from": "2010-12-01T00:00:00Z",
+       "until": "2010-12-31T23:59:59Z",
+       "limit": 1000,
+       "archived": false,
+       "sort": "taken",
+       "order": "desc"
+      }
+     }
+    },
+    "page120": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 5.9,
+     "p95_ms": 329.58,
+     "p99_ms": 362.43,
+     "mean_ms": 27.31,
+     "max_ms": 373.51,
+     "results_per_variant": [
+      120,
+      120,
+      120,
+      120,
+      120
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "before": "2011-01-01T00:00:00Z",
+       "limit": 120,
+       "archived": false,
+       "sort": "taken",
+       "order": "desc"
+      }
+     }
+    },
+    "city": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 36.03,
+     "p95_ms": 375.12,
+     "p99_ms": 517.24,
+     "mean_ms": 102.01,
+     "max_ms": 661.98,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "text": "Toronto",
+       "match": "metadata",
+       "limit": 100
+      }
+     }
+    },
+    "city_filter": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 52.03,
+     "p95_ms": 380.86,
+     "p99_ms": 455.06,
+     "mean_ms": 122.24,
+     "max_ms": 616.67,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "city": "Toronto",
+       "limit": 100
+      }
+     }
+    },
+    "smart": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 757.8,
+     "p95_ms": 1054.81,
+     "p99_ms": 1258.25,
+     "mean_ms": 780.59,
+     "max_ms": 1347.17,
+     "results_per_variant": [
+      100,
+      20,
+      32,
+      100,
+      100,
+      86,
+      100,
+      100,
+      100,
+      27
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "text": "a dog",
+       "match": "smart",
+       "limit": 100
+      }
+     }
+    }
+   }
+  }
+ },
+ "final_counts": {
+  "assets": 100000,
+  "photos": 100000,
+  "status": {
+   "ready": 100000
+  },
+  "thumbs": 70178,
+  "no_thumb_ok": 29822,
+  "videos_encoded": 0,
+  "jobs": {
+   "embed:queued": 33610,
+   "embed:running": 1,
+   "faces:queued": 35692,
+   "faces:running": 1,
+   "thumbnail:queued": 29820,
+   "thumbnail:running": 3
+  },
+  "ml": {
+   "duplicates": 36566,
+   "embed": 36566,
+   "faces": 34484
+  },
+  "faces": 14778,
+  "people": 874,
+  "watch_done": 100000,
+  "watch_err": 0
+ }
+}
