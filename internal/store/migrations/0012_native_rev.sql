@@ -95,3 +95,10 @@ CREATE INDEX native_assets_city ON native_assets(owner_id, city, sort_at DESC, i
 -- The month list and the visible photos read only this index, not the rows.
 -- (by month first, so the month list counts in the index's order)
 CREATE INDEX native_assets_visible ON native_assets(owner_id, substr(sort_at,1,7), live_of, status, stack_id, trashed_at, archived, kind, favorite, sort_at, id);
+
+-- A worker took its next job by reading every queued job of its kind and
+-- sorting them (6 ms at 33,000 thumbnails queued, on the writer: uploads
+-- waited behind it and an import slowed as its queue grew). In id order the
+-- first queued one is it.
+DROP INDEX native_jobs_next;
+CREATE INDEX native_jobs_queue ON native_jobs(kind, state, id);
