@@ -10,9 +10,11 @@ job kind), it is **not faster to import**: it became browsable 53 minutes after 
 still at a third of Immich's peak memory. Its videos still finish later (one video worker on both).
 Browsing at 18,837 is mixed: Pocket answers the first screen and a month in a few milliseconds, its timeline
 month list is 4–5 times slower than Immich's (47 ms), and smart search is the same on both.
-**At 100,000 photos Pocket does not keep up yet** (partial runs, see "S100"): its timeline month list takes 607 ms
-against Immich's 52 ms, smart search 735 ms against 413 ms, and filling the catalog through the watched folder took
-5 h 47 min against Immich's 30 s scan. These are the things to fix before the pilot.
+**At 100,000 photos** the first build did not keep up (timeline 607 ms, smart search 735 ms, 5 h 47 min to fill the
+catalog). The fixes measured on 2026-12-09 (section "S100 after the fixes") changed that: the catalog with every
+photo's details is ready in **25 min against Immich's 32**, the timeline answers in **0.6 ms against 52**, and smart
+search in 343 ms against 413. Immich still makes thumbnails and smart-search vectors faster (308 against 237 a
+minute), mostly because Pocket's ML add-on reads faces on the CPU.
 
 ## Setup
 
@@ -178,6 +180,53 @@ How to read this:
   restart"), so it likely slows as the folder grows. A bulk import path is needed for libraries this size.
 - **Pocket is still lighter**: under half of Immich's peak memory, a third of its database.
 
+## S100 after the fixes (2026-12-09)
+
+The same partial run (2 GB, Immich's job counts, 60 min of processing after the catalog was full) with a build of
+branch `speed-100k` (`photosbench/pocket-photos:speed`, 0.24.1 plus the fixes below). Raw:
+`benchmark-raw/pocket-s100-v2.json`. The set was generated again with the same script and seed (11,755 sources now,
+against 11,748: the library had grown by seven photos), so it is the same kind of set, not the same bytes.
+
+What was slow, and what changed:
+
+| Cause | Fix |
+| --- | --- |
+| The month list counted every photo on each page load (122 ms at 100k, in process) | Kept in memory until the catalog changes; a change recounts only the months it touched (`native_rev`, `native_rev_log`, kept by triggers) |
+| A place filter walked the whole timeline | Index on (owner, city, date) |
+| Smart search asked the catalog for every visible photo, then ranked in a float loop | The visible photos kept like the month list; ranking in exact integer sums over up to 4 cores |
+| A worker found its next job by reading and sorting every queued job of its kind (6 ms at 33,000 queued, on the writer) | Index on (kind, state, id) |
+| Reading a photo's metadata looked for its Live Photo half by file name with a LIKE over every photo of the person (34 ms), and for a motion photo's video with no index (18 ms), on the writer | Indexes on lower(name) and derived_from |
+| The watched folder asked the catalog about every file it had taken, every 10 s, on the writer | It remembers what it took; takes 4 files at a time |
+| Uploads held the ingest lock through their syncs and commit | Held only while the original is placed |
+
+| | Pocket, first build | Pocket, after the fixes | Immich |
+| --- | --- | --- | --- |
+| Import → every file in the catalog | 5 h 47 min | **12 min 31 s** | 30 s (paths only) |
+| Import → every file with its metadata | 5 h 47 min | **25 min** (1,511 s) | 32 min (1,940 s) |
+| Thumbnails / smart search a minute while processing | 213 / 124 | 237 / 236 | **308 / 308** |
+| Browsable, extrapolated from that rate | ~8 h 20 min | ~7 h 04 min | **~5 h 25 min** |
+| Peak RAM ("used" / anonymous) | 3,396 / 902 MB | 3,698 / 912 MB | 7,982 / 5,051 MB |
+| Database | 0.32 GiB | **0.23 GiB** | 0.89 GiB |
+
+Latency at 100,000 (p50 / p95 ms, API token / key, measured with the queues still busy as before):
+
+| Question | Pocket, first build | Pocket, after the fixes | Immich |
+| --- | --- | --- | --- |
+| Timeline months | 606.8 / 737.6 | **0.6 / 2.5** | 52.4 / 75.9 |
+| One month's photos | 19.5 / 357.5 | 12.3 / 103.7 | **11.8 / 18.0** |
+| First screen of a month (120) | 8.0 / 342.6 | **3.0 / 4.4** | 18.6 / 30.2 |
+| Place search (text) | 32.9 / 378.0 | **15.8 / 23.3** | 24.3 / 34.9 |
+| Place filter (Pocket) | 48.5 / 375.7 | 2.8 / 4.1 | – |
+| Smart search (100 best) | 734.7 / 1134.1 | **343.4** / 571.8 | 413.0 / **531.8** |
+
+On a quiet machine (`TestScaleLatency`, in process, 100,000 photos with 512-number vectors): month list 0.1 ms
+(0.8 ms right after a change), month 5.6 ms, first screen 2 ms, place filter 12 ms, smart search 47 ms (125 ms right
+after a change). The 343 ms above is smart search while three vips jobs and the ML add-on had the CPU.
+
+What is still behind Immich: **processing speed**. Pocket's ML add-on spent 0.62 CPU-seconds a photo (faces run on
+the CPU), Immich's 0.23 (faces on the iGPU); with thumbnails and faces sharing the CPU, Pocket processes about a
+quarter fewer photos a minute. Moving faces to the iGPU is a change to the ML add-on (`pocket-photos-ml`).
+
 ## The live server (extra data point)
 
 The live containers, read-only from cgroup for 5 minutes on 2026-12-08 at about 12:00, as they are (not idle by
@@ -238,8 +287,10 @@ swapped out. Pocket Photos (on Immich, no library of its own): 14 MB. Raw: `benc
   - Immich is faster on the timeline month list (10 ms against 47 ms) and on a place search (6 ms against 12 ms at p50).
   - Pocket's timeline month list is the one clear thing to improve: it is 4–5 times slower than Immich's, and it
     is asked on every page load.
-- **At 100,000 photos: not yet.** Still lighter, but the timeline month list (607 ms), smart search (735 ms) and
-  the watched-folder import (5 h 47 min) do not scale. These three go to the pilot as work to do first.
+- **At 100,000 photos: yes for browsing and import, not yet for processing.** After the fixes the catalog with
+  metadata is ready in 25 min (Immich 32), the timeline answers in 0.6 ms (Immich 52) and smart search in 343 ms
+  (Immich 413), at under half of Immich's memory. Thumbnails and ML run about a quarter slower than Immich's
+  (faces on the CPU), so a 100,000-photo library is fully processed in ~7 h against ~5.5 h.
 
 ## Rerun
 

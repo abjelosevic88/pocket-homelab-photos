@@ -1,0 +1,453 @@
+{
+ "system": "pocket",
+ "set": "s100",
+ "meta": {
+  "system": "pocket",
+  "set": "s100",
+  "t0": 1796837218.9422026,
+  "expected_files": 100000,
+  "image": "photosbench/pocket-photos:speed",
+  "ml_image": "pocket-photos-ml:dev-openvino",
+  "src": "/mnt/storage/photos-bench/s100",
+  "data": "/mnt/storage/photos-bench/native-s100-v2",
+  "app_mem": "2g",
+  "no_ml": "",
+  "workers_env": {
+   "metadata": "5",
+   "thumbnail": "3",
+   "video": "1"
+  },
+  "t_done": 1796841570.1575165,
+  "t_idle_end": 1796841570.1671402
+ },
+ "milestones_s": {
+  "ingested": 750.8
+ },
+ "partial": true,
+ "catalog_with_metadata_s": 1510.8,
+ "partial_window": {
+  "window_min": 60.0,
+  "at_end": {
+   "total": 100000,
+   "photos": 100000,
+   "thumbs": 16807,
+   "embed": 16798,
+   "faces": 16802
+  },
+  "elapsed_at_end_s": 4351,
+  "thumbs_per_min": 236.6,
+  "embed_per_min": 236.4,
+  "faces_per_min": 236.5,
+  "extrapolated_browsable_s": 25448,
+  "extrapolated_ml_done_s": 25468
+ },
+ "peak_ram_mb": 3698,
+ "peak_ram_at_s": 4152,
+ "peak_ram_per_container_mb": {
+  "photosbench-pocket-app": 2048,
+  "photosbench-pocket-ml": 1651
+ },
+ "peak_anon_mb": 912,
+ "peak_swap_mb": 350,
+ "peak_cgroup_highwater_sum_mb": 4096,
+ "max_ram_each_container_mb": {
+  "photosbench-pocket-app": 2048,
+  "photosbench-pocket-ml": 1664
+ },
+ "cpu_s_import_total": 26105.3,
+ "cpu_s_import_per_container": {
+  "photosbench-pocket-app": 15768.8,
+  "photosbench-pocket-ml": 10336.5
+ },
+ "empty_stack_ram_mb": 1382,
+ "empty_stack_anon_mb": 698,
+ "empty_stack_ram_per_container_mb": {
+  "photosbench-pocket-app": 9,
+  "photosbench-pocket-ml": 1373
+ },
+ "empty_stack_cpu_pct_of_one_core": 1.27,
+ "empty_stack_window_s": 118,
+ "disk": {
+  "thumbs": 3927924736,
+  "encoded_video": 0,
+  "derived_other": 0,
+  "originals": 37824892928,
+  "db": 250146816,
+  "data_total": 42002968576,
+  "ml_models": 1267544064,
+  "generated": 4178071552
+ },
+ "latency": {
+  "system": "pocket",
+  "base": "http://127.0.0.1:18461",
+  "n": 200,
+  "months": [
+   "2010-12",
+   "2024-01",
+   "2019-12",
+   "2019-08",
+   "2016-03"
+  ],
+  "cities": [
+   "Novi Sad",
+   "Cape Town",
+   "Ljubljana",
+   "Tuzla",
+   "New York City",
+   "Bangkok",
+   "Seoul",
+   "Madrid",
+   "Rome",
+   "Tokyo"
+  ],
+  "smart": [
+   "a dog",
+   "beach at sunset",
+   "snowy mountains",
+   "birthday cake",
+   "a red car",
+   "city street at night",
+   "food on a plate",
+   "people at a party",
+   "forest path",
+   "boat on a lake"
+  ],
+  "auth": {
+   "api_token": {
+    "buckets": {
+     "n": 200,
+     "variants": 1,
+     "p50_ms": 0.64,
+     "p95_ms": 2.5,
+     "p99_ms": 5.33,
+     "mean_ms": 1.93,
+     "max_ms": 107.66,
+     "results_per_variant": [
+      251
+     ],
+     "example": "/api/v1/photos/timeline"
+    },
+    "month": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 12.31,
+     "p95_ms": 103.72,
+     "p99_ms": 125.66,
+     "mean_ms": 25.45,
+     "max_ms": 131.69,
+     "results_per_variant": [
+      468,
+      463,
+      463,
+      451,
+      450
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "from": "2010-12-01T00:00:00Z",
+       "until": "2010-12-31T23:59:59Z",
+       "limit": 1000,
+       "archived": false,
+       "sort": "taken",
+       "order": "desc"
+      }
+     }
+    },
+    "page120": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 2.95,
+     "p95_ms": 4.38,
+     "p99_ms": 7.86,
+     "mean_ms": 3.43,
+     "max_ms": 20.63,
+     "results_per_variant": [
+      120,
+      120,
+      120,
+      120,
+      120
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "before": "2011-01-01T00:00:00Z",
+       "limit": 120,
+       "archived": false,
+       "sort": "taken",
+       "order": "desc"
+      }
+     }
+    },
+    "city": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 15.83,
+     "p95_ms": 23.26,
+     "p99_ms": 24.54,
+     "mean_ms": 17.33,
+     "max_ms": 26.43,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "text": "Novi Sad",
+       "match": "metadata",
+       "limit": 100
+      }
+     }
+    },
+    "city_filter": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 2.76,
+     "p95_ms": 4.1,
+     "p99_ms": 4.47,
+     "mean_ms": 3.06,
+     "max_ms": 4.76,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "city": "Novi Sad",
+       "limit": 100
+      }
+     }
+    },
+    "smart": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 343.45,
+     "p95_ms": 571.8,
+     "p99_ms": 619.87,
+     "mean_ms": 343.25,
+     "max_ms": 728.16,
+     "results_per_variant": [
+      100,
+      1,
+      22,
+      100,
+      100,
+      7,
+      100,
+      100,
+      100,
+      17
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "text": "a dog",
+       "match": "smart",
+       "limit": 100
+      }
+     }
+    }
+   },
+   "session_cookie": {
+    "buckets": {
+     "n": 200,
+     "variants": 1,
+     "p50_ms": 0.62,
+     "p95_ms": 2.86,
+     "p99_ms": 4.44,
+     "mean_ms": 2.05,
+     "max_ms": 155.99,
+     "results_per_variant": [
+      251
+     ],
+     "example": "/api/v1/photos/timeline"
+    },
+    "month": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 16.37,
+     "p95_ms": 117.56,
+     "p99_ms": 179.46,
+     "mean_ms": 33.26,
+     "max_ms": 270.47,
+     "results_per_variant": [
+      468,
+      463,
+      463,
+      451,
+      450
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "from": "2010-12-01T00:00:00Z",
+       "until": "2010-12-31T23:59:59Z",
+       "limit": 1000,
+       "archived": false,
+       "sort": "taken",
+       "order": "desc"
+      }
+     }
+    },
+    "page120": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 5.08,
+     "p95_ms": 21.94,
+     "p99_ms": 122.34,
+     "mean_ms": 11.12,
+     "max_ms": 137.31,
+     "results_per_variant": [
+      120,
+      120,
+      120,
+      120,
+      120
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "before": "2011-01-01T00:00:00Z",
+       "limit": 120,
+       "archived": false,
+       "sort": "taken",
+       "order": "desc"
+      }
+     }
+    },
+    "city": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 27.82,
+     "p95_ms": 119.14,
+     "p99_ms": 137.25,
+     "mean_ms": 46.74,
+     "max_ms": 157.31,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "text": "Novi Sad",
+       "match": "metadata",
+       "limit": 100
+      }
+     }
+    },
+    "city_filter": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 3.83,
+     "p95_ms": 23.58,
+     "p99_ms": 113.91,
+     "mean_ms": 9.55,
+     "max_ms": 136.37,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "city": "Novi Sad",
+       "limit": 100
+      }
+     }
+    },
+    "smart": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 294.03,
+     "p95_ms": 489.58,
+     "p99_ms": 677.03,
+     "mean_ms": 298.57,
+     "max_ms": 816.92,
+     "results_per_variant": [
+      100,
+      1,
+      22,
+      100,
+      100,
+      7,
+      100,
+      100,
+      100,
+      17
+     ],
+     "example": {
+      "path": "/api/v1/photos/search",
+      "body": {
+       "text": "a dog",
+       "match": "smart",
+       "limit": 100
+      }
+     }
+    }
+   }
+  }
+ },
+ "final_counts": {
+  "assets": 100000,
+  "photos": 100000,
+  "status": {
+   "ready": 100000
+  },
+  "thumbs": 16807,
+  "no_thumb_ok": 83193,
+  "videos_encoded": 0,
+  "jobs": {
+   "embed:queued": 9,
+   "embed:running": 1,
+   "faces:queued": 5,
+   "faces:running": 1,
+   "thumbnail:queued": 83190,
+   "thumbnail:running": 3
+  },
+  "ml": {
+   "duplicates": 16798,
+   "embed": 16798,
+   "faces": 16802
+  },
+  "faces": 7418,
+  "people": 490,
+  "watch_done": 100000,
+  "watch_err": 0
+ }
+}
