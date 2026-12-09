@@ -95,11 +95,13 @@ type Service struct {
 	now     func() time.Time
 	quiet   atomic.Bool // SetQuiet
 
-	ml      mlState     // the ML add-on (ml.go)
-	vec     vecIndex    // smart search's vectors in memory
-	texts   textVecs    // the vectors of recent searches
-	faces   faceCache   // each person's faces with vectors, for matching new ones (faces.go)
-	dupScan atomic.Bool // a duplicates scan is running (duplicates.go)
+	ml          mlState     // the ML add-on (ml.go)
+	vec         vecIndex    // smart search's vectors in memory
+	texts       textVecs    // the vectors of recent searches
+	views       viewCache   // month lists and visible photos until the catalog changes (viewcache.go)
+	personViews viewCache   // the same for a person's photos (they change with faces too)
+	faces       faceCache   // each person's faces with vectors, for matching new ones (faces.go)
+	dupScan     atomic.Bool // a duplicates scan is running (duplicates.go)
 }
 
 // Open prepares LIBRARY_DIR and the catalog. It starts nothing: Start runs the jobs.

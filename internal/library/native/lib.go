@@ -9,9 +9,11 @@ import (
 	"errors"
 	"fmt"
 	"io"
+	"maps"
 	"net/http"
 	"os"
 	"path"
+	"slices"
 	"strconv"
 	"strings"
 	"time"
@@ -168,21 +170,70 @@ func ftsQuery(text, col string) string {
 
 func (l *Lib) Timeline(ctx context.Context, q library.Query) ([]library.Bucket, error) {
 	where, args := l.where(q)
-	rows, err := l.s.r.QueryContext(ctx, `SELECT substr(a.sort_at,1,7) m, COUNT(1) FROM native_assets a WHERE `+where+` GROUP BY m ORDER BY m DESC`, args...)
+	views, rev, cache := l.s.viewsFor(ctx, where)
+	// words search native_search, which native_rev doesn't follow: counted each time
+	if !cache || strings.TrimSpace(q.Text) != "" {
+		m, err := l.monthCounts(ctx, where, args, nil)
+		return m.buckets(), err
+	}
+	key := viewKey(where, args)
+	old, ok := views.getMonths(key)
+	switch {
+	case ok && old.rev == rev:
+		return old.buckets(), nil
+	case ok && old.rev < rev && views == &l.s.views: // (a person's: face changes aren't logged by month)
+		if months, all := l.s.changedMonths(ctx, old.rev, rev); !all {
+			m, err := l.monthCounts(ctx, where, args, months)
+			if err != nil {
+				return nil, err
+			}
+			counts := maps.Clone(old.counts)
+			for _, k := range months {
+				delete(counts, k)
+			}
+			maps.Copy(counts, m.counts)
+			m = monthCounts{rev: rev, counts: counts}
+			views.putMonths(key, m)
+			return m.buckets(), nil
+		}
+	}
+	m, err := l.monthCounts(ctx, where, args, nil)
 	if err != nil {
 		return nil, err
 	}
-	defer rows.Close()
-	out := []library.Bucket{}
-	for rows.Next() {
-		var m string
-		var n int
-		if err := rows.Scan(&m, &n); err != nil {
-			return nil, err
+	m.rev = rev
+	views.putMonths(key, m)
+	return m.buckets(), nil
+}
+
+// monthCounts counts the photos of each month the filter lets through: of
+// the months given, or of all (nil).
+func (l *Lib) monthCounts(ctx context.Context, where string, args []any, months []string) (monthCounts, error) {
+	m := monthCounts{counts: map[string]int{}}
+	if months != nil {
+		if len(months) == 0 {
+			return m, nil
 		}
-		out = append(out, library.Bucket{Date: m + "-01", Count: n})
+		where += ` AND substr(a.sort_at,1,7) IN (?` + strings.Repeat(",?", len(months)-1) + `)`
+		args = slices.Clone(args)
+		for _, k := range months {
+			args = append(args, k)
+		}
 	}
-	return out, rows.Err()
+	rows, err := l.s.r.QueryContext(ctx, `SELECT substr(a.sort_at,1,7) m, COUNT(1) FROM native_assets a WHERE `+where+` GROUP BY m`, args...)
+	if err != nil {
+		return m, err
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var k string
+		var n int
+		if err := rows.Scan(&k, &n); err != nil {
+			return m, err
+		}
+		m.counts[k] = n
+	}
+	return m, rows.Err()
 }
 
 type cursor struct {
@@ -268,7 +319,23 @@ func (l *Lib) Search(ctx context.Context, q library.Query) (*library.Page, error
 
 // visibleIDs are the photos a filter lets through (the person's own, or an
 // album they are in, and the query's other rules): what smart search ranks.
+// Kept until the catalog changes (a list of IDs, shared: not to be changed).
 func (s *Service) visibleIDs(ctx context.Context, where string, args []any) ([]string, error) {
+	views, rev, cache := s.viewsFor(ctx, where)
+	key := viewKey(where, args)
+	if cache {
+		if ids, ok := views.getVisible(rev, key); ok {
+			return ids, nil
+		}
+	}
+	ids, err := s.visibleNow(ctx, where, args)
+	if err == nil && cache {
+		views.putVisible(rev, key, ids)
+	}
+	return ids, err
+}
+
+func (s *Service) visibleNow(ctx context.Context, where string, args []any) ([]string, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT a.id FROM native_assets a WHERE `+where, args...)
 	if err != nil {
 		return nil, err

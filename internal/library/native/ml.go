@@ -697,16 +697,20 @@ func (x *vecIndex) nearestAmong(v []float32, among []string, n int, floor float3
 	if len(v) != x.dim || len(x.ids) == 0 {
 		return nil
 	}
-	var out []scored
-	for _, id := range among {
-		i, ok := x.pos[id]
-		if !ok {
-			continue
+	q := queryVec(v)
+	out := rankParts(len(among), func(lo, hi int) []scored {
+		var out []scored
+		for _, id := range among[lo:hi] {
+			i, ok := x.pos[id]
+			if !ok {
+				continue
+			}
+			if s := x.score(i, q); s >= floor {
+				out = append(out, scored{id, s})
+			}
 		}
-		if s := x.at(i, v); s >= floor {
-			out = append(out, scored{id, s})
-		}
-	}
+		return out
+	})
 	return best(out, n)
 }
 
@@ -718,15 +722,19 @@ func (x *vecIndex) nearestOwned(v []float32, owner int64, n int, floor float32) 
 	if len(v) != x.dim || len(x.ids) == 0 {
 		return nil
 	}
-	var out []scored
-	for i := range x.ids {
-		if x.owner[i] != owner {
-			continue
+	q := queryVec(v)
+	out := rankParts(len(x.ids), func(lo, hi int) []scored {
+		var out []scored
+		for i := lo; i < hi; i++ {
+			if x.owner[i] != owner {
+				continue
+			}
+			if s := x.score(i, q); s >= floor {
+				out = append(out, scored{x.ids[i], s})
+			}
 		}
-		if s := x.at(i, v); s >= floor {
-			out = append(out, scored{x.ids[i], s})
-		}
-	}
+		return out
+	})
 	return best(out, n)
 }
 

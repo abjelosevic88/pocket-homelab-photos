@@ -182,6 +182,14 @@ func (l *Lib) ImportAsset(ctx context.Context, a library.ExportAsset, open func(
 	}
 	if err != nil {
 		_ = os.Remove(s.abs(rel))
+		if strings.Contains(err.Error(), "UNIQUE") {
+			// an upload of the same bytes committed meanwhile (uploads hold
+			// the ingest lock only while placing their original)
+			if have, e := s.byChecksum(context.WithoutCancel(ctx), l.u.ID, want); e == nil {
+				s.keepAlias(ctx, id, have)
+				return &library.Imported{ID: have, Duplicate: true}, nil
+			}
+		}
 		return nil, err
 	}
 	return &library.Imported{ID: id, Linked: linked, Bytes: n}, nil

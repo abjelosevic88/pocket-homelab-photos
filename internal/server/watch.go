@@ -31,17 +31,35 @@ type watchSeen struct {
 	mtime time.Time
 }
 
-// watchState remembers what each pass saw, to know what stopped changing.
+// watchState remembers what each pass saw, to know what stopped changing,
+// and what was taken already (WATCH_AFTER=keep leaves it there): at 100,000
+// files a pass used to ask the catalog about each of them, on the connection
+// the import writes with, and the import crawled (docs/benchmark.md, S100).
 type watchState struct {
 	mu     sync.Mutex
 	last   map[string]watchSeen
 	warned map[string]bool
+	taken  map[string]watchKept // nil until read from watch_files
+}
+
+// watchKept is a file taken already, as it was then.
+type watchKept struct {
+	size  int64
+	mtime string
+}
+
+func newWatchState() *watchState {
+	return &watchState{last: map[string]watchSeen{}, warned: map[string]bool{}}
 }
 
 const watchSettle = 20 * time.Second
 
+// watchTakers is how many files are taken at once (reading and hashing one
+// while another is written).
+const watchTakers = 4
+
 func (s *Server) watchLoop(ctx context.Context) {
-	st := &watchState{last: map[string]watchSeen{}, warned: map[string]bool{}}
+	st := newWatchState()
 	s.log.Info("watched folder", "dir", s.cfg.WatchDir, "after", s.cfg.WatchAfter, "every", s.cfg.WatchEvery)
 	for {
 		if paused, _ := s.writesPaused(); paused {
@@ -64,6 +82,15 @@ func (s *Server) watchPass(ctx context.Context, st *watchState) error {
 	if err != nil {
 		return err
 	}
+	if err := s.watchLoadTaken(ctx, st); err != nil {
+		return err
+	}
+	type settled struct {
+		u        *store.User
+		abs, rel string
+		info     fs.FileInfo
+	}
+	var todo []settled
 	seen := map[string]watchSeen{}
 	for _, ent := range ents {
 		if !ent.IsDir() || strings.HasPrefix(ent.Name(), ".") {
@@ -104,16 +131,76 @@ func (s *Server) watchPass(ctx context.Context, st *watchState) error {
 			seen[rel] = now
 			st.mu.Lock()
 			prev, had := st.last[rel]
+			kept, taken := st.taken[rel]
 			st.mu.Unlock()
+			if taken && kept.size == info.Size() && kept.mtime == store.FormatTime(info.ModTime()) {
+				return nil // taken already, unchanged
+			}
 			if !had || prev != now || time.Since(info.ModTime()) < watchSettle || info.Size() == 0 {
 				return nil // still arriving (or new): next pass
 			}
-			s.watchTake(ctx, u, p, rel, info)
+			todo = append(todo, settled{u, p, rel, info})
 			return nil
 		})
 	}
 	st.mu.Lock()
 	st.last = seen
+	for p := range st.taken {
+		if _, ok := seen[p]; !ok {
+			delete(st.taken, p) // moved away or gone: asked again if it comes back
+		}
+	}
+	st.mu.Unlock()
+
+	next := make(chan settled)
+	var wg sync.WaitGroup
+	for range min(watchTakers, len(todo)) {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for f := range next {
+				s.watchTake(ctx, st, f.u, f.abs, f.rel, f.info)
+			}
+		}()
+	}
+	for _, f := range todo {
+		if ctx.Err() != nil {
+			break
+		}
+		next <- f
+	}
+	close(next)
+	wg.Wait()
+	return nil
+}
+
+// watchLoadTaken reads what was taken already (once).
+func (s *Server) watchLoadTaken(ctx context.Context, st *watchState) error {
+	st.mu.Lock()
+	loaded := st.taken != nil
+	st.mu.Unlock()
+	if loaded {
+		return nil
+	}
+	rows, err := s.store.Read.QueryContext(ctx, `SELECT path, size, mtime FROM watch_files WHERE asset_id <> ''`)
+	if err != nil {
+		return err
+	}
+	defer rows.Close()
+	taken := map[string]watchKept{}
+	for rows.Next() {
+		var p string
+		var k watchKept
+		if err := rows.Scan(&p, &k.size, &k.mtime); err != nil {
+			return err
+		}
+		taken[p] = k
+	}
+	if err := rows.Err(); err != nil {
+		return err
+	}
+	st.mu.Lock()
+	st.taken = taken
 	st.mu.Unlock()
 	return nil
 }
@@ -145,11 +232,11 @@ func (s *Server) watchUser(ctx context.Context, folder string) *store.User {
 }
 
 // watchTake takes one settled file into the person's library.
-func (s *Server) watchTake(ctx context.Context, u *store.User, abs, rel string, info fs.FileInfo) {
+func (s *Server) watchTake(ctx context.Context, st *watchState, u *store.User, abs, rel string, info fs.FileInfo) {
 	mtime := store.FormatTime(info.ModTime())
 	var size int64
 	var oldM, asset, failed, when string
-	err := s.store.DB.QueryRowContext(ctx, `SELECT size, mtime, asset_id, error, imported_at FROM watch_files WHERE path=?`, rel).Scan(&size, &oldM, &asset, &failed, &when)
+	err := s.store.Read.QueryRowContext(ctx, `SELECT size, mtime, asset_id, error, imported_at FROM watch_files WHERE path=?`, rel).Scan(&size, &oldM, &asset, &failed, &when)
 	if err == nil && size == info.Size() && oldM == mtime {
 		if asset != "" {
 			return // taken already (WATCH_AFTER=keep)
@@ -187,6 +274,11 @@ func (s *Server) watchTake(ctx context.Context, u *store.User, abs, rel string, 
 		return
 	}
 	record(up.ID, "")
+	st.mu.Lock()
+	if st.taken != nil {
+		st.taken[rel] = watchKept{info.Size(), mtime}
+	}
+	st.mu.Unlock()
 	s.log.Info("watched folder", "user", u.Email, "path", rel, "id", up.ID, "duplicate", up.Duplicate, "driver", s.driver())
 	switch s.cfg.WatchAfter {
 	case "delete":

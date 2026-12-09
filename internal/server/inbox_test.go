@@ -259,7 +259,7 @@ func TestWatchedFolder(t *testing.T) {
 	stranger := filepath.Join(root, "nobody@example.com")
 	_ = os.MkdirAll(stranger, 0o755)
 	_ = os.WriteFile(filepath.Join(stranger, "x.jpg"), jpegOf(t, 99), 0o644)
-	st := &watchState{last: map[string]watchSeen{}, warned: map[string]bool{}}
+	st := newWatchState()
 	ctx := context.Background()
 	_ = s.watchPass(ctx, st) // first sight: not settled yet
 	if n := assets(t, s, a.ID); n != 0 {

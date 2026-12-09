@@ -93,7 +93,8 @@ func (s *Service) Ingest(ctx context.Context, owner int64, u library.Upload) (*l
 		return nil, library.Errorf(library.ErrInvalid, "only photos and videos can be added")
 	}
 
-	if id, err := s.byChecksum(ctx, owner, sum); err == nil {
+	// (from a read connection: the writer is busy with the jobs during an import)
+	if id, err := s.byChecksumIn(ctx, s.r, owner, sum); err == nil {
 		s.keepAlias(ctx, want, id)
 		return &library.Uploaded{ID: id, Duplicate: true}, nil
 	} else if !errors.Is(err, sql.ErrNoRows) {
@@ -124,21 +125,28 @@ func (s *Service) Ingest(ctx context.Context, owner int64, u library.Upload) (*l
 		return nil, err
 	}
 
+	// One at a time only to the original's place: the syncs and the commit
+	// after it overlap with the next uploads' (an import used to wait on three
+	// syncs per file, slow while the jobs write; docs/benchmark.md, S100). Two
+	// uploads of the same bytes can both get here; the catalog's one original
+	// per person (UNIQUE owner, checksum) turns the later one into the earlier.
 	s.ingest.Lock()
-	defer s.ingest.Unlock()
 	// a second upload of the same bytes may have finished while this one arrived
 	if id, err := s.byChecksum(ctx, owner, sum); err == nil {
+		s.ingest.Unlock()
 		s.keepAlias(ctx, want, id)
 		return &library.Uploaded{ID: id, Duplicate: true}, nil
 	}
 	rel, err := s.place(tmpName, dirRel, name)
 	if err != nil {
+		s.ingest.Unlock()
 		return nil, err
 	}
 	id := want
 	if id == "" || s.idTaken(ctx, id) {
 		id = NewID()
 	}
+	s.ingest.Unlock()
 	now := s.stamp()
 	sortAt := when.Format("2006-01-02T15:04:05")
 	// All of it arrived: from here on it is finished even if the phone hangs up.
@@ -183,8 +191,12 @@ func (s *Service) Ingest(ctx context.Context, owner int64, u library.Upload) (*l
 var testHookPlaced, testHookCommitted func(string)
 
 func (s *Service) byChecksum(ctx context.Context, owner int64, sum string) (string, error) {
+	return s.byChecksumIn(ctx, s.w, owner, sum)
+}
+
+func (s *Service) byChecksumIn(ctx context.Context, db *sql.DB, owner int64, sum string) (string, error) {
 	var id string
-	err := s.w.QueryRowContext(ctx, `SELECT id FROM native_assets WHERE owner_id=? AND checksum=?`, owner, sum).Scan(&id)
+	err := db.QueryRowContext(ctx, `SELECT id FROM native_assets WHERE owner_id=? AND checksum=?`, owner, sum).Scan(&id)
 	return id, err
 }
 
