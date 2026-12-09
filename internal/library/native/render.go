@@ -442,12 +442,15 @@ func (s *Service) transcode(ctx context.Context, p *probe, src, dst string) erro
 	var args []string
 	switch {
 	case s.video.Accel == "vaapi":
-		vf := "scale=-2:'min(" + h + ",ih)':flags=bicubic,format=nv12,hwupload"
 		if tone != "" {
-			vf = "scale=-2:'min(" + h + ",ih)':flags=bicubic," + tone + ",format=nv12,hwupload"
+			vf := "scale=-2:'min(" + h + ",ih)':flags=bicubic," + tone + ",format=nv12,hwupload"
+			args = append([]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-vaapi_device", s.video.Device, "-i", src,
+				"-vf", vf, "-c:v", "h264_vaapi", "-qp", "24"}, color...)
+		} else {
+			vf := "scale=-2:'min(" + h + ",ih)':flags=fast_bilinear,format=nv12,hwupload"
+			args = []string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-hwaccel", "vaapi", "-hwaccel_device", s.video.Device, "-i", src,
+				"-vf", vf, "-c:v", "h264_vaapi", "-qp", "24"}
 		}
-		args = append([]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-vaapi_device", s.video.Device, "-i", src,
-			"-vf", vf, "-c:v", "h264_vaapi", "-qp", "24"}, color...)
 		args = append(args, common...)
 	case s.video.Accel == "qsv" && tone == "":
 		args = append([]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-init_hw_device", "qsv=hw:" + s.video.Device, "-filter_hw_device", "hw", "-i", src,
