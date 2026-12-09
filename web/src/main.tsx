@@ -16,6 +16,7 @@ import { Albums, Memories, People } from './pages/Collections'
 import { Duplicates } from './pages/Duplicates'
 import Places from './pages/Places'
 import Sharing from './pages/Sharing'
+import Locked from './pages/Locked'
 import Sources from './pages/Sources'
 import CloudSource from './pages/CloudSource'
 import Settings from './pages/Settings'
@@ -67,6 +68,8 @@ function App() {
             <Route path="/memories" element={<Memories />} />
             <Route path="/duplicates" element={<Duplicates />} />
             <Route path="/sharing" element={<Sharing />} />
+            <Route path="/partner/:email" element={<Gallery key="partner" view="partner" />} />
+            <Route path="/locked" element={<Locked />} />
             <Route path="/sources/cloud/:id" element={<CloudSource key="cloud" />} />
             <Route path="/sources/:source?" element={<Sources />} />
             <Route path="*" element={<Navigate to="/" replace />} />

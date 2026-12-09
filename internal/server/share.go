@@ -7,6 +7,7 @@ import (
 	"encoding/base64"
 	"errors"
 	"html/template"
+	"io"
 	"net"
 	"net/http"
 	"net/url"
@@ -27,6 +28,7 @@ import (
 //	GET  /s/{key}/photo/{id}            one photo, with previous and next
 //	GET  /s/{key}/media/{id}/{kind}     thumbnail, preview, video, original
 //	GET  /s/{key}/download              every original, as a ZIP
+//	POST /s/{key}/upload                guest upload into an upload-enabled album link
 //
 // Everything a link opens is under /s/, so a proxy can let only /s/ in from
 // the internet. The pages are made here, without the app's scripts: no
@@ -42,6 +44,7 @@ func (s *Server) shareRoutes(r chi.Router) {
 		r.Get("/photo/{id}", s.handleSharePhoto)
 		r.Get("/media/{id}/{kind}", s.handleShareMedia)
 		r.Get("/download", s.handleShareDownload)
+		r.Post("/upload", s.handleShareUpload)
 	})
 }
 
@@ -118,7 +121,14 @@ func (s *Server) handleShare(w http.ResponseWriter, r *http.Request) {
 	}
 	s.native.Opened(r.Context(), sh)
 	base := shareBase(r)
-	v := shareView{Title: sh.Title(), Base: base, Total: total, Download: sh.AllowDownload && total > 0, Expires: sh.Expires.Format("2 January 2006")}
+	v := shareView{Title: sh.Title(), Base: base, Total: total, Download: sh.AllowDownload && total > 0, Upload: sh.AllowUpload && sh.Kind == "album", Expires: sh.Expires.Format("2 January 2006")}
+	if added, _ := strconv.Atoi(r.URL.Query().Get("uploaded")); added > 0 {
+		v.Notice = strconv.Itoa(added) + " uploaded — processing now."
+	} else if r.URL.Query().Get("upload_err") == "1" {
+		v.Error = "Could not add those files (only photos and videos up to 256 MB per upload are accepted)."
+	} else if r.URL.Query().Get("upload_err") == "limit" {
+		v.Error = "Upload limit reached for this link. Try again later."
+	}
 	for _, a := range list {
 		v.Items = append(v.Items, shareItem{ID: a.ID, Video: a.Kind == "video", W: max(a.Width, 1), H: max(a.Height, 1), Duration: duration(a.DurationMS)})
 	}
@@ -300,6 +310,101 @@ func shareTry(keys ...string) (allowed bool, ok func()) {
 // shareZips is how many "Download all" ZIPs are sent at once, over every link.
 var shareZips = make(chan struct{}, 2)
 
+// shareUploads caps concurrent guest uploads across all links, and per-link hourly volume.
+var shareUploads = make(chan struct{}, 2)
+
+var shareUploadCounts = struct {
+	sync.Mutex
+	m map[string]*tries
+}{m: map[string]*tries{}}
+
+const (
+	shareUploadWindow     = time.Hour
+	shareUploadMaxPerHour = 200
+	shareUploadMaxFiles   = 25
+	shareUploadMaxBytes   = 256 << 20
+)
+
+func shareUploadAllow(linkID string) bool {
+	shareUploadCounts.Lock()
+	defer shareUploadCounts.Unlock()
+	now := time.Now()
+	for k, t := range shareUploadCounts.m {
+		if now.Sub(t.since) > shareUploadWindow {
+			delete(shareUploadCounts.m, k)
+		}
+	}
+	t := shareUploadCounts.m[linkID]
+	if t == nil {
+		t = &tries{since: now}
+		shareUploadCounts.m[linkID] = t
+	}
+	if t.n >= shareUploadMaxPerHour {
+		return false
+	}
+	t.n++
+	return true
+}
+
+func (s *Server) handleShareUpload(w http.ResponseWriter, r *http.Request) {
+	sh, ok := s.share(w, r, false)
+	if !ok {
+		return
+	}
+	if !sh.AllowUpload || sh.Kind != "album" {
+		http.NotFound(w, r)
+		return
+	}
+	select {
+	case shareUploads <- struct{}{}:
+		defer func() { <-shareUploads }()
+	default:
+		w.Header().Set("Retry-After", "30")
+		http.Error(w, "Other uploads are running; try again shortly.", http.StatusServiceUnavailable)
+		return
+	}
+	r.Body = http.MaxBytesReader(w, r.Body, shareUploadMaxBytes)
+	mr, err := r.MultipartReader()
+	if err != nil {
+		http.Redirect(w, r, shareBase(r)+"?upload_err=1", http.StatusSeeOther)
+		return
+	}
+	added, files := 0, 0
+	hitLimit := false
+	for {
+		part, err := mr.NextPart()
+		if errors.Is(err, io.EOF) {
+			break
+		}
+		if err != nil {
+			break
+		}
+		name := part.FileName()
+		if name == "" {
+			_ = part.Close()
+			continue
+		}
+		files++
+		if files > shareUploadMaxFiles || !shareUploadAllow(sh.ID) {
+			_ = part.Close()
+			hitLimit = true
+			break
+		}
+		if _, err := s.native.ShareUpload(r.Context(), sh, name, part); err == nil {
+			added++
+		}
+		_ = part.Close()
+	}
+	switch {
+	case added > 0:
+		http.Redirect(w, r, shareBase(r)+"?uploaded="+strconv.Itoa(added), http.StatusSeeOther)
+	case hitLimit:
+		http.Redirect(w, r, shareBase(r)+"?upload_err=limit", http.StatusSeeOther)
+	default:
+		http.Redirect(w, r, shareBase(r)+"?upload_err=1", http.StatusSeeOther)
+	}
+}
+
 func (s *Server) handleShareUnlock(w http.ResponseWriter, r *http.Request) {
 	svc := s.native
 	if svc == nil || s.driver() != library.DriverNative {
@@ -367,13 +472,13 @@ type shareItem struct {
 }
 
 type shareView struct {
-	Title, Base, Expires, Error, Prev, Next string
-	Total                                   int
-	Download                                bool
-	Items                                   []shareItem
-	Photo                                   *shareItem
-	Details                                 []string
-	Nonce                                   string
+	Title, Base, Expires, Error, Notice, Prev, Next string
+	Total                                           int
+	Download, Upload                                bool
+	Items                                           []shareItem
+	Photo                                           *shareItem
+	Details                                         []string
+	Nonce                                           string
 }
 
 func (s *Server) renderShare(w http.ResponseWriter, name string, v shareView, status int) {
@@ -442,12 +547,18 @@ nav{display:flex;justify-content:center;gap:10px;padding:12px}
 .photo{display:flex;flex-direction:column;align-items:center;padding:0 8px 16px}.photo img,.photo video{max-width:100%;max-height:calc(100vh - 140px);object-fit:contain;background:#000}
 .details{color:#bbb;text-align:center;margin:10px 0 0}.box{max-width:340px;margin:18vh auto;padding:24px;background:#1b1b1b;border-radius:12px}
 input{width:100%;padding:9px;border-radius:8px;border:1px solid #444;background:#111;color:#eee;margin:10px 0}button{padding:8px 14px;border-radius:8px;border:0;background:#3b82f6;color:#fff;font:inherit}
-.err{color:#f88}
+.err{color:#f88}.ok{color:#8f8}
+.up{display:flex;flex-wrap:wrap;gap:8px;align-items:center;padding:10px 16px;background:#181818;border-bottom:1px solid #2a2a2a}
+.up input[type=file]{width:auto;margin:0;padding:5px 8px;flex:1;min-width:180px}
+.msg{padding:10px 16px;margin:0;font-size:14px}
 </style></head><body>{{end}}
 
 {{define "grid"}}{{template "head" .}}
 <header><div><h1>{{.Title}}</h1><small>{{.Total}} {{if eq .Total 1}}item{{else}}items{{end}} · until {{.Expires}}</small></div>
 {{if .Download}}<a class="btn" href="{{.Base}}/download">Download all</a>{{end}}</header>
+{{if .Notice}}<p class="msg ok">{{.Notice}}</p>{{end}}
+{{if .Error}}<p class="msg err">{{.Error}}</p>{{end}}
+{{if .Upload}}<form class="up" method="post" action="{{.Base}}/upload" enctype="multipart/form-data"><input type="file" name="files" multiple accept="image/*,video/*" required aria-label="Add photos or videos"><button type="submit">Add photos</button></form>{{end}}
 <main class="grid">{{range .Items}}<a href="{{$.Base}}/photo/{{.ID}}"><img src="{{$.Base}}/media/{{.ID}}/thumbnail" loading="lazy" decoding="async" alt="" width="{{.W}}" height="{{.H}}">{{if .Video}}<span>▶ {{.Duration}}</span>{{end}}</a>{{end}}</main>
 {{if or .Prev .Next}}<nav>{{if .Prev}}<a class="btn" href="{{.Prev}}">← Previous</a>{{end}}{{if .Next}}<a class="btn" href="{{.Next}}">More →</a>{{end}}</nav>{{end}}
 </body></html>{{end}}

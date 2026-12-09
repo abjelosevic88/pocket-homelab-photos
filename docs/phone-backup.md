@@ -33,7 +33,7 @@ Tested by killing the server process (SIGKILL) at the points that matter: after 
 
 ### The iPhone app and edits
 
-The app backs up the **originals** of each photo (the picture, a RAW beside it, a Live Photo's video). It does not send the edits made in Photos (the `.adjustmentData` resource, an `.AAE` when exported) or the edited render: a photo edited on the iPhone is backed up as it was taken. The server keeps `.aae` files now, so the app could send them along (as `<name>.AAE` in the photo's folder) in a later version; until then, apps like PhotoSync that send `.AAE` files keep the edits.
+The app backs up the **originals** of each photo (the picture, a RAW beside it, a Live Photo's video) along with its Photos edit sidecar (`.adjustmentData`, uploaded as `<name>.AAE` in the same inbox folder). The Pocket library keeps `.aae` files beside their originals and includes them in backups.
 
 ## Android
 

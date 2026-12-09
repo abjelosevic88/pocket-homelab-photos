@@ -1,5 +1,5 @@
 // The sections of the app: sidebar entries, palette commands, titles.
-export type GalleryView = 'library' | 'favorites' | 'videos' | 'recent' | 'archive' | 'trash' | 'search' | 'album' | 'person' | 'place'
+export type GalleryView = 'library' | 'favorites' | 'videos' | 'recent' | 'archive' | 'trash' | 'search' | 'album' | 'person' | 'place' | 'partner' | 'locked'
 
 import type { FeatureName } from './types'
 
@@ -20,6 +20,7 @@ export const LIBRARY_NAV: NavItem[] = [
 export const MORE_NAV: NavItem[] = [
   { to: '/recent', label: 'Recently added', icon: 'clock' },
   { to: '/archive', label: 'Archive', icon: 'archive' },
+  { to: '/locked', label: 'Locked folder', icon: 'lock' },
   { to: '/duplicates', label: 'Duplicates', icon: 'copy' },
   { to: '/trash', label: 'Recently deleted', icon: 'trash', key: 't' },
 ]
@@ -32,5 +33,5 @@ export type SourceId = (typeof SOURCES)[number]['id']
 
 export const SECTION_TITLE: Record<string, string> = {
   '': 'All photos', favorites: 'Favorites', videos: 'Videos', memories: 'Memories', albums: 'Albums', people: 'People',
-  places: 'Places', sharing: 'Sharing', recent: 'Recently added', archive: 'Archive', trash: 'Recently deleted', duplicates: 'Duplicates', search: 'Search', sources: 'Sources',
+  places: 'Places', sharing: 'Sharing', recent: 'Recently added', archive: 'Archive', locked: 'Locked folder', partner: 'Partner library', trash: 'Recently deleted', duplicates: 'Duplicates', search: 'Search', sources: 'Sources',
 }

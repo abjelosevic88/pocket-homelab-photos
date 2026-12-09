@@ -142,6 +142,7 @@ export interface Asset {
   favorite: boolean
   archived: boolean
   trashed: boolean
+  locked?: boolean
   edited?: boolean
   width?: number
   height?: number
@@ -164,6 +165,8 @@ export interface PhotoQuery {
   favorite?: boolean
   archived?: boolean
   trashed?: boolean
+  locked?: boolean
+  partner_email?: string
   album_id?: string
   person_id?: string
   city?: string
@@ -219,11 +222,29 @@ export interface SharedLink {
   protected?: boolean
   expires_at?: string
   allow_download: boolean
+  allow_upload?: boolean
   show_metadata: boolean
   album_id?: string
   album_name?: string
   cover_id?: string
   ids?: string[]
+}
+
+export interface Partner {
+  email: string
+  name?: string
+  show_in_timeline: boolean
+  created_at?: string
+}
+
+export interface Partners {
+  sharing_with: Partner[]
+  shared_by: Partner[]
+}
+
+export interface VaultStatus {
+  has_pin: boolean
+  unlocked: boolean
 }
 
 export interface MapMarker {

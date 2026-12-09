@@ -1,5 +1,5 @@
 // Minimal fetch wrapper for the JSON API, the library (Pocket's contract) and the clouds.
-import type { Album, AlbumChange, Asset, Bucket, CloudAccount, CloudItem, CloudItemsPage, CloudMarker, CloudProvider, DuplicateGroup, Face, Features, MapMarker, Memory, People, Person, PhotoPage, PhotoQuery, SharedLink, Stats } from './types'
+import type { Album, AlbumChange, Asset, Bucket, CloudAccount, CloudItem, CloudItemsPage, CloudMarker, CloudProvider, DuplicateGroup, Face, Features, MapMarker, Memory, Partner, Partners, People, Person, PhotoPage, PhotoQuery, SharedLink, Stats, VaultStatus } from './types'
 export class ApiError extends Error {
   status: number
   data: Record<string, unknown>
@@ -18,7 +18,7 @@ async function request<T>(method: string, url: string, body?: unknown, signal?: 
     init.body = JSON.stringify(body)
   }
   const res = await fetch(url, init)
-  if (res.status === 401 && !url.includes('/auth/')) window.dispatchEvent(new CustomEvent('pp:unauthorized'))
+  if (res.status === 401 && !url.includes('/auth/') && !url.includes('/locked/unlock')) window.dispatchEvent(new CustomEvent('pp:unauthorized'))
   if (!res.ok) {
     let msg = res.statusText || `Request failed (${res.status})`
     let data: Record<string, unknown> = {}
@@ -88,8 +88,18 @@ export const photos = {
   duplicates: (signal?: AbortSignal) => api.get<{ items: DuplicateGroup[] }>(`${PHOTOS}/duplicates`, signal),
   resolveDuplicates: (id: string, keep: string[], trash: string[]) => api.post<{ ok: boolean }>(`${PHOTOS}/duplicates/${id}/resolve`, { keep, trash }),
   links: (signal?: AbortSignal) => api.get<SharedLink[]>(`${PHOTOS}/shared-links`, signal),
-  createLink: (body: { album_id?: string; ids?: string[]; label?: string; password?: string; expires_at?: string; allow_download: boolean; show_metadata: boolean }) => api.post<SharedLink>(`${PHOTOS}/shared-links`, body),
+  createLink: (body: { album_id?: string; ids?: string[]; label?: string; password?: string; expires_at?: string; allow_download: boolean; allow_upload?: boolean; show_metadata: boolean }) => api.post<SharedLink>(`${PHOTOS}/shared-links`, body),
   deleteLink: (id: string) => api.del<void>(`${PHOTOS}/shared-links/${id}`),
+  partners: (signal?: AbortSignal) => api.get<Partners>(`${PHOTOS}/partners`, signal),
+  addPartner: (email: string) => api.put<Partner>(`${PHOTOS}/partners`, { email }),
+  setPartnerTimeline: (email: string, show_in_timeline: boolean) => api.patch<{ ok: boolean }>(`${PHOTOS}/partners`, { email, show_in_timeline }),
+  removePartner: (email: string, direction: 'out' | 'in' = 'out') => api.del<void>(`${PHOTOS}/partners` + qs({ email, direction })),
+  vaultStatus: (signal?: AbortSignal) => api.get<VaultStatus>(`${PHOTOS}/locked/status`, signal),
+  setVaultPIN: (pin: string, current_pin?: string) => api.post<{ ok: boolean; has_pin: boolean; unlocked: boolean }>(`${PHOTOS}/locked/pin`, { pin, current_pin }),
+  unlockVault: (pin: string) => api.post<{ ok: boolean; unlocked: boolean }>(`${PHOTOS}/locked/unlock`, { pin }),
+  lockVault: () => api.post<{ ok: boolean; unlocked: boolean }>(`${PHOTOS}/locked/lock`),
+  lockAssets: (ids: string[]) => api.post<{ locked: number }>(`${PHOTOS}/assets/lock`, { ids }),
+  unlockAssets: (ids: string[]) => api.post<{ unlocked: number }>(`${PHOTOS}/assets/unlock`, { ids }),
   /** A ZIP of the photos, as a Blob. */
   download: async (ids: string[]) => {
     const r = await fetch(`${PHOTOS}/download`, { method: 'POST', credentials: 'same-origin', headers: { 'Content-Type': 'application/json', 'X-Pocket-Source': 'web' }, body: JSON.stringify({ ids }) })
@@ -98,7 +108,11 @@ export const photos = {
   },
 }
 
-export type Edit = { op: 'crop'; x: number; y: number; width: number; height: number } | { op: 'rotate'; angle: number } | { op: 'mirror'; axis: 'horizontal' | 'vertical' }
+export type Edit =
+  | { op: 'crop'; x: number; y: number; width: number; height: number }
+  | { op: 'rotate'; angle: number }
+  | { op: 'mirror'; axis: 'horizontal' | 'vertical' }
+  | { op: 'adjust'; brightness?: number; contrast?: number; saturation?: number }
 
 export const qs = (o: Record<string, string | number | boolean | undefined | null>) => {
   const p = new URLSearchParams()

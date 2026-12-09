@@ -58,12 +58,14 @@ const EXPIRY = [
 ]
 
 export function ShareDialog({ albumId, ids, onClose }: { albumId?: string; ids?: string[]; onClose: () => void }) {
-  const { connection, bump, feature } = useApp()
+  const { connection, bump, feature, features } = useApp()
   const sharing = feature('shared_links')
+  const native = features?.driver === 'native'
   const [label, setLabel] = useState('')
   const [days, setDays] = useState(7)
   const [password, setPassword] = useState('')
   const [allowDownload, setAllowDownload] = useState(true)
+  const [allowUpload, setAllowUpload] = useState(false)
   const [showMetadata, setShowMetadata] = useState(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState('')
@@ -75,7 +77,7 @@ export function ShareDialog({ albumId, ids, onClose }: { albumId?: string; ids?:
       const v = await photos.createLink({
         ...(albumId ? { album_id: albumId } : { ids }),
         label, password: password || undefined, expires_at: new Date(Date.now() + days * 86400000 - 60000).toISOString(), // every link expires
-        allow_download: allowDownload, show_metadata: showMetadata,
+        allow_download: allowDownload, allow_upload: albumId && native ? allowUpload : undefined, show_metadata: showMetadata,
       })
       setUrl(v.url || ''); bump()
     } catch (e) { setErr(errMsg(e)) } finally { setBusy(false) }
@@ -101,6 +103,10 @@ export function ShareDialog({ albumId, ids, onClose }: { albumId?: string; ids?:
           </div>
           <div className="switch-line"><span className="grow">Allow downloads</span><Switch checked={allowDownload} onChange={setAllowDownload} label="Allow downloads" /></div>
           {allowDownload && <p className="muted small">Downloads are the original files, with everything the camera recorded, including where they were taken.</p>}
+          {albumId && native && <>
+            <div className="switch-line"><span className="grow">Allow guests to add photos</span><Switch checked={allowUpload} onChange={setAllowUpload} label="Allow guests to add photos" /></div>
+            {allowUpload && <p className="muted small">Anyone with the link can upload photos or videos into this album (saved to your library).</p>}
+          </>}
           <div className="switch-line"><span className="grow">Include photo details and locations</span><Switch checked={showMetadata} onChange={setShowMetadata} label="Include photo details and locations" /></div>
           <p className="muted small">You can switch the link off at any time under Sharing.</p>
           {err && <div className="callout danger"><Icon name="alert" size={15} /><span>{err}</span></div>}

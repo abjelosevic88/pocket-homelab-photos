@@ -11,6 +11,14 @@ import (
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
 )
 
+func TestViewKeyDelimiters(t *testing.T) {
+	a := viewKey("city=? AND from>=?", []any{"ab", "c"})
+	b := viewKey("city=? AND from>=?", []any{"a", "bc"})
+	if a == b {
+		t.Fatalf("viewKey collided for distinct string args: %q", a)
+	}
+}
+
 // The month lists and visible photos kept in memory (viewcache.go) never show
 // what was: after every kind of change that can move a photo in or out of a
 // view, each view's kept answer is what the catalog says now.
@@ -51,7 +59,7 @@ func TestViewCacheFollowsEveryChange(t *testing.T) {
 	check := func(step string) {
 		t.Helper()
 		for _, v := range views {
-			where, args := v.l.where(v.q)
+			where, args := v.l.where(ctx, v.q)
 			got, err := v.l.Timeline(ctx, v.q)
 			if err != nil {
 				t.Fatal(err)

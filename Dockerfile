@@ -25,6 +25,7 @@ RUN --mount=type=cache,target=/go/pkg/mod --mount=type=cache,target=/root/.cache
 # ---------- 3. runtime ----------
 FROM alpine:3.22
 RUN apk add --no-cache ca-certificates tzdata curl ffmpeg vips-tools vips-heif exiftool libraw-tools \
+ && if [ "$(uname -m)" = "x86_64" ]; then apk add --no-cache intel-media-driver libva-intel-driver; fi \
  && addgroup -g 1000 app && adduser -u 1000 -G app -D -h /data app
 COPY --from=build /out/pocket-photos /usr/local/bin/pocket-photos
 ENV DATA_DIR=/data PORT=8080 HOST=0.0.0.0

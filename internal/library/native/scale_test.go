@@ -122,7 +122,7 @@ func TestScaleLatency(t *testing.T) {
 	t.Logf("%d photos in %s", n, time.Since(start).Round(time.Second))
 
 	if os.Getenv("PPHOTOS_SCALE_PLAN") != "" {
-		where, args := e.a.where(library.Query{})
+		where, args := e.a.where(ctx, library.Query{})
 		for _, sql := range []string{`SELECT substr(a.sort_at,1,7) m, COUNT(1) FROM native_assets a WHERE ` + where + ` GROUP BY m ORDER BY m DESC`, `SELECT a.id FROM native_assets a WHERE ` + where} {
 			rows, err := e.st.Read.Query(`EXPLAIN QUERY PLAN `+sql, args...)
 			if err != nil {

@@ -27,7 +27,7 @@ type row struct {
 	ISO                                  sql.NullInt64
 	Description                          string
 	Rating                               int
-	Favorite, Archived                   bool
+	Favorite, Archived, Locked           bool
 	TrashedAt                            sql.NullString
 	ContentID                            string
 	LiveVideoID, LiveOf, DerivedFrom     sql.NullString
@@ -43,7 +43,7 @@ type row struct {
 
 const rowCols = `a.id, a.name, a.mime, a.kind, a.path, a.checksum, a.owner_id, a.size, a.taken_local, a.taken, a.sort_at, a.added_at,
 	a.file_modified, a.width, a.height, a.orientation, a.duration_ms, a.lat, a.lon, a.city, a.state, a.country, a.make, a.model, a.lens,
-	a.exposure, a.f_number, a.focal_length, a.iso, a.description, a.rating, a.favorite, a.archived, a.trashed_at, a.content_id,
+	a.exposure, a.f_number, a.focal_length, a.iso, a.description, a.rating, a.favorite, a.archived, a.locked, a.trashed_at, a.content_id,
 	a.live_video_id, a.live_of, a.derived_from, a.stack_id, a.thumbhash, a.video_codec, a.encoded, a.status, a.error, a.thumb_at, a.video_at,
 	COALESCE((SELECT e.width || ' ' || e.height || ' ' || e.thumbhash FROM native_edits e WHERE e.asset_id = a.id AND e.live = 1), '')`
 
@@ -54,7 +54,7 @@ func scanRow(sc scanner) (*row, error) {
 	var edit string
 	err := sc.Scan(&a.ID, &a.Name, &a.Mime, &a.Kind, &a.Path, &a.Checksum, &a.Owner, &a.Size, &a.TakenLocal, &a.Taken, &a.SortAt, &a.AddedAt,
 		&a.FileModified, &a.Width, &a.Height, &a.Orientation, &a.DurationMS, &a.Lat, &a.Lon, &a.City, &a.State, &a.Country, &a.Make, &a.Model, &a.Lens,
-		&a.Exposure, &a.FNumber, &a.Focal, &a.ISO, &a.Description, &a.Rating, &a.Favorite, &a.Archived, &a.TrashedAt, &a.ContentID,
+		&a.Exposure, &a.FNumber, &a.Focal, &a.ISO, &a.Description, &a.Rating, &a.Favorite, &a.Archived, &a.Locked, &a.TrashedAt, &a.ContentID,
 		&a.LiveVideoID, &a.LiveOf, &a.DerivedFrom, &a.StackID, &a.Thumbhash, &a.VideoCodec, &a.Encoded, &a.Status, &a.Error, &a.ThumbAt, &a.VideoAt, &edit)
 	if edit != "" {
 		f := strings.Fields(edit)
@@ -90,13 +90,25 @@ func (l *Lib) asset(ctx context.Context, id string) (*row, error) {
 		return nil, err
 	}
 	if a.Owner == l.u.ID {
+		if a.Locked && !VaultUnlocked(ctx) {
+			return nil, library.ErrNotFound
+		}
 		return a, nil
+	}
+	if a.Locked || a.TrashedAt.Valid {
+		return nil, library.ErrNotFound
 	}
 	var ok int
 	_ = l.s.r.QueryRowContext(ctx, `SELECT 1 FROM native_album_assets aa JOIN native_album_members m ON m.album_id = aa.album_id
 		WHERE m.user_id = ? AND (aa.asset_id = ? OR aa.asset_id = (SELECT live_of FROM native_assets WHERE id = ?)) LIMIT 1`, l.u.ID, a.ID, a.ID).Scan(&ok)
 	if ok == 1 {
 		return a, nil
+	}
+	if !a.Archived {
+		_ = l.s.r.QueryRowContext(ctx, `SELECT 1 FROM native_partners WHERE owner_id = ? AND partner_id = ? LIMIT 1`, a.Owner, l.u.ID).Scan(&ok)
+		if ok == 1 {
+			return a, nil
+		}
 	}
 	return nil, library.ErrNotFound
 }
@@ -136,7 +148,7 @@ func (a *row) unedited() *row {
 // toAsset is an asset in Pocket's shape.
 func (a *row) toAsset(details bool, people []library.PersonRef) library.Asset {
 	out := library.Asset{ID: a.ID, Kind: a.Kind, Name: a.Name, Mime: a.Mime, TakenAt: a.TakenLocal, Taken: a.Taken, AddedAt: a.AddedAt,
-		Favorite: a.Favorite, Archived: a.Archived, Trashed: a.TrashedAt.Valid, Width: a.Width, Height: a.Height, DurationMS: a.DurationMS,
+		Favorite: a.Favorite, Archived: a.Archived, Trashed: a.TrashedAt.Valid, Locked: a.Locked, Width: a.Width, Height: a.Height, DurationMS: a.DurationMS,
 		Thumbhash: a.Thumbhash, Description: a.Description, Rating: a.Rating, Size: a.Size}
 	if a.Edited { // what the timeline and the viewer show is the edited picture
 		out.Edited = true

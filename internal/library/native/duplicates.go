@@ -57,7 +57,7 @@ func (s *Service) groupDuplicates(ctx context.Context, owner int64, id, model st
 			args = append(args, x)
 		}
 		rows, err := s.r.QueryContext(ctx, `SELECT a.id, e.vec FROM native_assets a JOIN native_embeddings e ON e.asset_id=a.id
-			WHERE a.owner_id=? AND a.trashed_at IS NULL AND a.live_of IS NULL
+			WHERE a.owner_id=? AND a.trashed_at IS NULL AND a.locked=0 AND a.live_of IS NULL
 			AND (a.stack_id IS NULL OR a.stack_id IS NOT (SELECT stack_id FROM native_assets WHERE id=?))
 			AND a.id IN (`+strings.TrimSuffix(strings.Repeat("?,", len(ids)), ",")+`)`, args...)
 		if err != nil {
@@ -172,7 +172,7 @@ func (s *Service) scanDuplicates(ctx context.Context) int {
 			vec   []byte
 		}
 		rows, err := s.r.QueryContext(ctx, `SELECT a.id, a.owner_id, e.vec FROM native_embeddings e JOIN native_assets a ON a.id=e.asset_id
-			WHERE e.model=? AND a.trashed_at IS NULL AND a.live_of IS NULL
+			WHERE e.model=? AND a.trashed_at IS NULL AND a.locked=0 AND a.live_of IS NULL
 			AND NOT EXISTS (SELECT 1 FROM native_ml m WHERE m.asset_id=a.id AND m.kind=? AND m.model=?) LIMIT 200`, model, jobDupes, tag)
 		if err != nil {
 			s.log.Warn("duplicates", "error", err)
@@ -212,7 +212,7 @@ var dupJoinMin = 1000
 // dupBacklog are the owners with at least dupJoinMin photos to check.
 func (s *Service) dupBacklog(ctx context.Context, model, tag string) ([]int64, error) {
 	rows, err := s.r.QueryContext(ctx, `SELECT a.owner_id FROM native_embeddings e JOIN native_assets a ON a.id=e.asset_id
-		WHERE e.model=? AND a.trashed_at IS NULL AND a.live_of IS NULL
+		WHERE e.model=? AND a.trashed_at IS NULL AND a.locked=0 AND a.live_of IS NULL
 		AND NOT EXISTS (SELECT 1 FROM native_ml m WHERE m.asset_id=a.id AND m.kind=? AND m.model=?)
 		GROUP BY a.owner_id HAVING COUNT(1) >= ?`, model, jobDupes, tag, dupJoinMin)
 	if err != nil {
@@ -246,7 +246,7 @@ func (s *Service) dupJoinScan(ctx context.Context, owner int64, model, tag strin
 		near[b] = append(near[b], scored{id: a})
 	}
 	rows, err := s.r.QueryContext(ctx, `SELECT a.id FROM native_embeddings e JOIN native_assets a ON a.id=e.asset_id
-		WHERE a.owner_id=? AND e.model=? AND a.trashed_at IS NULL AND a.live_of IS NULL
+		WHERE a.owner_id=? AND e.model=? AND a.trashed_at IS NULL AND a.locked=0 AND a.live_of IS NULL
 		AND NOT EXISTS (SELECT 1 FROM native_ml m WHERE m.asset_id=a.id AND m.kind=? AND m.model=?)`, owner, model, jobDupes, tag)
 	if err != nil {
 		return 0, err
@@ -329,7 +329,7 @@ var _ library.Deduper = (*Lib)(nil)
 // Duplicates are the person's groups of photos that look the same, newest first.
 func (l *Lib) Duplicates(ctx context.Context) ([]library.DuplicateGroup, error) {
 	rows, err := l.s.r.QueryContext(ctx, `SELECT d.group_id, `+rowCols+` FROM native_duplicates d JOIN native_assets a ON a.id=d.asset_id
-		WHERE a.owner_id=? AND a.trashed_at IS NULL ORDER BY a.sort_at DESC, a.id`, l.u.ID)
+		WHERE a.owner_id=? AND a.trashed_at IS NULL AND a.locked=0 ORDER BY a.sort_at DESC, a.id`, l.u.ID)
 	if err != nil {
 		return nil, err
 	}

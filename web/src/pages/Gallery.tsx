@@ -24,6 +24,8 @@ const SUB: Partial<Record<GalleryView, string>> = {
   videos: 'Every clip in your library.',
   recent: 'The newest arrivals, in the order they came in.',
   archive: 'Hidden from the library, kept safe.',
+  locked: 'Hidden from your timeline, search, albums, memories and sharing.',
+  partner: 'Read-only photos shared with you by your household partner.',
   trash: 'Restore what you want to keep. Immich empties the trash after its retention period.',
 }
 const GROUPINGS: { value: Grouping; label: string }[] = [{ value: 'all', label: 'All' }, { value: 'day', label: 'Days' }, { value: 'month', label: 'Months' }, { value: 'year', label: 'Years' }]
@@ -58,7 +60,7 @@ export default function Gallery({ view }: { view: GalleryView }) {
 }
 
 function GalleryInner({ view }: { view: GalleryView }) {
-  const { id = '', place = '' } = useParams()
+  const { id = '', place = '', email = '' } = useParams()
   const [sp, setSp] = useSearchParams()
   const navigate = useNavigate()
   const { version, bump, grouping, setGrouping, density, setDensity, albums, feature, features } = useApp()
@@ -108,8 +110,9 @@ function GalleryInner({ view }: { view: GalleryView }) {
   const until = sp.get('until') || ''
   const album: Album | undefined = view === 'album' ? albums.find(a => a.id === id) : undefined
   const city = decodeURIComponent(place)
+  const partnerEmail = decodeURIComponent(email)
   const smart = view === 'search' && !!q && searchIn === 'smart'
-  const scope = JSON.stringify([view, id, city, type, from, until, q, searchIn])
+  const scope = JSON.stringify([view, id, city, partnerEmail, type, from, until, q, searchIn])
   const previousScope = useRef(scope)
 
   useEffect(() => {
@@ -121,14 +124,17 @@ function GalleryInner({ view }: { view: GalleryView }) {
     view === 'album' ? <Crumb to="/albums" parent="Albums">{album?.name || 'Album'}</Crumb>
       : view === 'person' ? <Crumb to="/people" parent="People">{person?.name || 'Someone'}</Crumb>
         : view === 'place' ? <Crumb to="/places" parent="Places">{city}</Crumb>
-          : null,
-    [view, album?.name, person?.name, city],
+          : view === 'partner' ? <Crumb to="/sharing" parent="Sharing">{partnerEmail}</Crumb>
+            : null,
+    [view, album?.name, person?.name, city, partnerEmail],
   )
 
   // Pocket's library query (the same whichever library is behind Photos)
   const query = useCallback((): PhotoQuery => {
     const f: PhotoQuery = { limit: 120 }
     if (view === 'trash') f.trashed = true
+    else if (view === 'locked') f.locked = true
+    else if (view === 'partner') f.partner_email = partnerEmail
     else if (view === 'archive') f.archived = true
     else if (!['album', 'person', 'search', 'place'].includes(view)) f.archived = false
     if (view === 'favorites') f.favorite = true
@@ -145,7 +151,7 @@ function GalleryInner({ view }: { view: GalleryView }) {
     }
     if (view === 'search' && q) { f.text = q; f.match = searchIn === 'ocr' ? 'ocr' : searchIn === 'filename' ? 'filename' : searchIn === 'metadata' ? 'metadata' : 'smart' }
     return f
-  }, [view, id, city, type, from, until, q, searchIn, jumpDate])
+  }, [view, id, city, partnerEmail, type, from, until, q, searchIn, jumpDate])
 
   const load = useCallback(async (cursor?: string) => {
     const g = generation.current
@@ -230,17 +236,19 @@ function GalleryInner({ view }: { view: GalleryView }) {
 
   const ids = [...selected]
   const done = (msg: string) => { toast(msg); setSelected(new Set()); setSelecting(false); setDialog(null); bump() }
-  async function act(action: 'favorite' | 'unfavorite' | 'archive' | 'unarchive' | 'trash' | 'delete' | 'restore' | 'remove') {
+  async function act(action: 'favorite' | 'unfavorite' | 'archive' | 'unarchive' | 'trash' | 'delete' | 'restore' | 'remove' | 'lock' | 'unlock') {
     if (!ids.length) return
     setBusy(true)
     try {
       if (action === 'trash' || action === 'delete') await photos.trash(ids, action === 'delete')
       else if (action === 'restore') await photos.restore(ids)
+      else if (action === 'lock') await photos.lockAssets(ids)
+      else if (action === 'unlock') await photos.unlockAssets(ids)
       else if (action === 'remove') {
         const r = await photos.removeFromAlbum(id, ids)
         if (r?.failed?.length) throw new Error('Some photos could not be removed. Refresh the album and try again.')
       } else await photos.updateMany(ids, action === 'favorite' || action === 'unfavorite' ? { favorite: action === 'favorite' } : { archived: action === 'archive' })
-      done({ trash: 'Moved to Recently deleted', delete: 'Deleted for good', restore: 'Restored', remove: 'Removed from the album', favorite: 'Added to favorites', unfavorite: 'Removed from favorites', archive: 'Archived', unarchive: 'Back in the library' }[action])
+      done({ trash: 'Moved to Recently deleted', delete: 'Deleted for good', restore: 'Restored', remove: 'Removed from the album', favorite: 'Added to favorites', unfavorite: 'Removed from favorites', archive: 'Archived', unarchive: 'Back in the library', lock: 'Moved to Locked folder', unlock: 'Moved back to library' }[action])
     } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
   }
   async function downloadZip() {
@@ -255,7 +263,7 @@ function GalleryInner({ view }: { view: GalleryView }) {
   }
 
   const setParam = (k: string, v: string) => { const n = new URLSearchParams(sp); if (v) n.set(k, v); else n.delete(k); setSp(n, { replace: true }) }
-  const title = view === 'library' ? 'All photos' : view === 'search' ? (q ? `“${q}”` : 'Search') : view === 'album' ? album?.name || 'Album' : view === 'person' ? person?.name || 'Someone' : view === 'place' ? city : { favorites: 'Favorites', videos: 'Videos', recent: 'Recently added', archive: 'Archive', trash: 'Recently deleted' }[view as string] || ''
+  const title = view === 'library' ? 'All photos' : view === 'search' ? (q ? `“${q}”` : 'Search') : view === 'album' ? album?.name || 'Album' : view === 'person' ? person?.name || 'Someone' : view === 'place' ? city : view === 'partner' ? partnerEmail : { favorites: 'Favorites', videos: 'Videos', recent: 'Recently added', archive: 'Archive', locked: 'Locked folder', trash: 'Recently deleted' }[view as string] || ''
   const count = assets.length ? `${plural(assets.length, 'item')}${next ? '+' : ''}` : ''
   const sub = view === 'album' ? [album?.description, count].filter(Boolean).join(' · ') : [SUB[view], count].filter(Boolean).join(' · ')
   const picking = selecting || selected.size > 0
@@ -313,12 +321,19 @@ function GalleryInner({ view }: { view: GalleryView }) {
           {view === 'trash' ? <>
             <button type="button" className="btn sm" disabled={busy || !ids.length} onClick={() => act('restore')}><Icon name="undo" size={14} />Restore</button>
             <button type="button" className="btn sm danger" disabled={busy || !ids.length} onClick={() => setDialog('delete')}><Icon name="trash" size={14} />Delete forever</button>
+          </> : view === 'locked' ? <>
+            <button type="button" className="btn sm" disabled={busy || !ids.length} onClick={() => act('unlock')}><Icon name="undo" size={14} />Move to library</button>
+            <button type="button" className="btn ghost icon-only sm" disabled={!ids.length || busy} aria-label="Download selected photos as ZIP" title="Download as ZIP" onClick={downloadZip}><Icon name="download" size={17} /></button>
+            <button type="button" className="btn ghost icon-only sm" disabled={!ids.length} aria-label="Move to recently deleted" title="Delete" onClick={() => setDialog('trash')}><Icon name="trash" size={17} /></button>
+          </> : view === 'partner' ? <>
+            <button type="button" className="btn ghost icon-only sm" disabled={!ids.length || busy} aria-label="Download selected photos as ZIP" title="Download as ZIP" onClick={downloadZip}><Icon name="download" size={17} /></button>
           </> : <>
             <button type="button" className="btn ghost icon-only sm" disabled={!ids.length || busy} aria-label={view === 'favorites' ? 'Remove from favorites' : 'Add to favorites'} title={view === 'favorites' ? 'Remove from favorites' : 'Add to favorites'} onClick={() => act(view === 'favorites' ? 'unfavorite' : 'favorite')}><Icon name="heart" size={17} /></button>
             <button type="button" className="btn ghost icon-only sm" disabled={!ids.length} aria-label="Add to album" title="Add to album" onClick={() => setDialog('album')}><Icon name="album" size={17} /></button>
             <button type="button" className="btn ghost icon-only sm" disabled={!ids.length} aria-label="Share selected photos" title="Share" hidden={feature('shared_links').status === 'unsupported'} onClick={() => setDialog('share')}><Icon name="link" size={17} /></button>
             <button type="button" className="btn ghost icon-only sm" disabled={!ids.length || busy} aria-label="Download selected photos as ZIP" title="Download as ZIP" onClick={downloadZip}><Icon name="download" size={17} /></button>
             <button type="button" className="btn ghost icon-only sm" disabled={!ids.length || busy} aria-label={view === 'archive' ? 'Move to library' : 'Archive'} title={view === 'archive' ? 'Move to library' : 'Archive'} onClick={() => act(view === 'archive' ? 'unarchive' : 'archive')}><Icon name="archive" size={17} /></button>
+            {native && <button type="button" className="btn ghost icon-only sm" disabled={!ids.length || busy} aria-label="Move to locked folder" title="Move to locked folder" onClick={() => act('lock')}><Icon name="lock" size={17} /></button>}
             {view === 'album' && <button type="button" className="btn ghost icon-only sm" disabled={!ids.length || busy} aria-label="Remove from this album" title="Remove from this album" onClick={() => act('remove')}><Icon name="minus" size={17} /></button>}
             <button type="button" className="btn ghost icon-only sm" disabled={!ids.length} aria-label="Move to recently deleted" title="Delete" onClick={() => setDialog('trash')}><Icon name="trash" size={17} /></button>
           </>}

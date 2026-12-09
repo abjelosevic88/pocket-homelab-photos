@@ -14,6 +14,9 @@ On Immich, links are Immich's own, opened at `IMMICH_PUBLIC_URL`. This page is a
 - **Allow downloads**: each original, and *Download all* as one ZIP (two ZIPs at a time across all links). Originals
   are the files as the camera made them, location included, and without your edits. Without details, their names
   are `photo-0001.jpg`, … instead of the files' own.
+- **Allow guests to add photos** (album links only, opt-in): renders a zero-JS upload form on `/s/<key>` (`POST /s/<key>/upload`)
+  that ingests photos and videos into the album owner's library and adds them to the album. Bounded to 2 concurrent
+  uploads globally, 25 files / 256 MB per submit, and 200 files per hour per link.
 - **Include photo details and locations**: the date, place, camera and description under each photo. Without it the
   page shows none of these. Thumbnails and previews never carry metadata, and videos are played from a copy with
   every tag taken out (place, camera, dates).

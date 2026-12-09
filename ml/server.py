@@ -27,9 +27,9 @@ as they are. It is fetched and loaded the first time a search asks for it
 A model not used for ML_MODEL_TTL seconds (default 300; 0 = never) is let go
 to give its memory back, and loaded again (a second or two) when next needed.
 
-ML_DEVICE picks where smart search's model runs: "cpu", "gpu" (an Intel GPU
-through OpenVINO: the openvino image and /dev/dri) or "auto" (the default: the
-GPU when there is one this image can use).
+ML_DEVICE picks where models run: "cpu", "gpu" (an Intel GPU through OpenVINO:
+the openvino image and /dev/dri) or "auto" (the default: the GPU when there is
+one this image can use). Smart search (CLIP) and faces (YuNet + SFace) use it.
 
 Licences of what it runs: CLIP ViT-B/32 (OpenAI, MIT; ONNX export by Xenova),
 clip-ViT-B-32-multilingual-v1 (sentence-transformers, Apache-2.0), YuNet (MIT)
@@ -56,7 +56,7 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 from PIL import Image, ImageOps
 
-VERSION = "0.2.0"
+VERSION = "0.3.0"
 CACHE = os.environ.get("ML_CACHE", "/cache")
 PORT = int(os.environ.get("ML_PORT", "3003"))
 THREADS = int(os.environ.get("ML_THREADS", "0") or 0)  # onnxruntime threads per model (0: its own choice)
@@ -176,6 +176,7 @@ def session(path, gpu=False):
     Returns (session, device)."""
     import onnxruntime as ort
     o = ort.SessionOptions()
+    o.log_severity_level = 3  # suppress harmless initializer-in-inputs warnings (sface.onnx)
     if THREADS > 0:
         o.intra_op_num_threads = THREADS
         o.inter_op_num_threads = 1
@@ -310,32 +311,115 @@ def read_safetensor(path):
 
 # ---------- faces: YuNet finds them, SFace tells them apart ----------
 
+# Standard 5-point reference landmarks on the 112x112 aligned face (matches OpenCV FaceRecognizerSF::alignCrop).
+_FACE_REF = np.array([
+    [38.2946, 51.6963],
+    [73.5318, 51.5014],
+    [56.0252, 71.7366],
+    [41.5493, 92.3655],
+    [70.7299, 92.2041],
+], dtype=np.float64)
+
+_YUNET_SIZE = 640
+_YUNET_GRIDS = {
+    s: tuple(a.reshape(-1) for a in np.meshgrid(np.arange(_YUNET_SIZE // s, dtype=np.float32),
+                                                np.arange(_YUNET_SIZE // s, dtype=np.float32)))
+    for s in (8, 16, 32)
+}
+
+
+def _umeyama_2d(src, dst):
+    """Exact 2D similarity transform from 5 face landmarks to the 112x112 template."""
+    src_m = src.mean(axis=0)
+    dst_m = dst.mean(axis=0)
+    sc = src - src_m
+    dc = dst - dst_m
+    cov = (dc.T @ sc) / len(src)
+    u, s, vt = np.linalg.svd(cov)
+    d = np.ones(2, dtype=np.float64)
+    if np.linalg.det(u) * np.linalg.det(vt) < 0:
+        d[1] = -1.0
+    rot = u @ np.diag(d) @ vt
+    var = float((sc ** 2).sum()) / len(src)
+    scale = float((s * d).sum()) / var if var > 0 else 1.0
+    t = dst_m - scale * (rot @ src_m)
+    m = np.zeros((2, 3), dtype=np.float32)
+    m[:, :2] = scale * rot
+    m[:, 2] = t
+    return m
+
+
 class Faces:
     MIN_SCORE = 0.8
     MIN_SIDE = 20  # px on the picture sent (the 1440 px preview)
+    DET_THRESH = 0.6
+    NMS_THRESH = 0.3
 
     def __init__(self, files):
         import cv2
         self.cv2 = cv2
-        self.det = cv2.FaceDetectorYN.create(files["yunet.onnx"], "", (320, 320), 0.6, 0.3, 5000)
-        self.rec = cv2.FaceRecognizerSF.create(files["sface.onnx"], "")
+        gpu = use_gpu()
+        self.det, det_dev = session(files["yunet.onnx"], gpu)
+        self.rec, rec_dev = session(files["sface.onnx"], gpu)
+        self.device = "gpu" if (det_dev == "gpu" or rec_dev == "gpu") else "cpu"
+        self.det_in = self.det.get_inputs()[0].name
+        self.det_outs = [o.name for o in self.det.get_outputs()]
+        self.rec_in = self.rec.get_inputs()[0].name
 
-    def detect(self, bgr, limit=1600):
+    def detect(self, bgr):
         """Faces on a picture: rows of x, y, w, h, 5 landmarks, score (in its pixels)."""
         h, w = bgr.shape[:2]
-        s = min(1.0, limit / max(w, h))
-        img = bgr if s == 1.0 else self.cv2.resize(bgr, (round(w * s), round(h * s)), interpolation=self.cv2.INTER_AREA)
-        self.det.setInputSize((img.shape[1], img.shape[0]))
-        _, rows = self.det.detect(img)
-        if rows is None:
+        if h < 1 or w < 1:
             return np.zeros((0, 15), dtype=np.float32)
-        rows = rows.copy()
+        s = _YUNET_SIZE / max(w, h)
+        nw, nh = max(1, round(w * s)), max(1, round(h * s))
+        interp = self.cv2.INTER_AREA if s < 1.0 else self.cv2.INTER_LINEAR
+        canvas = np.zeros((_YUNET_SIZE, _YUNET_SIZE, 3), dtype=np.uint8)
+        canvas[:nh, :nw] = self.cv2.resize(bgr, (nw, nh), interpolation=interp)
+        inp = canvas.astype(np.float32).transpose(2, 0, 1)[None]
+        outs = dict(zip(self.det_outs, self.det.run(self.det_outs, {self.det_in: inp})))
+        parts = []
+        for stride in (8, 16, 32):
+            cls = np.clip(outs[f"cls_{stride}"][0, :, 0], 0.0, 1.0)
+            obj = np.clip(outs[f"obj_{stride}"][0, :, 0], 0.0, 1.0)
+            sc = np.sqrt(cls * obj)
+            keep = np.where(sc >= self.DET_THRESH)[0]
+            if len(keep) == 0:
+                continue
+            gx, gy = _YUNET_GRIDS[stride]
+            gx, gy = gx[keep], gy[keep]
+            bb = outs[f"bbox_{stride}"][0, keep]
+            kp = outs[f"kps_{stride}"][0, keep]
+            cx = (gx + bb[:, 0]) * stride
+            cy = (gy + bb[:, 1]) * stride
+            bw = np.exp(bb[:, 2]) * stride
+            bh = np.exp(bb[:, 3]) * stride
+            x1 = cx - bw / 2
+            y1 = cy - bh / 2
+            lm = np.empty((len(keep), 10), dtype=np.float32)
+            for k in range(5):
+                lm[:, 2 * k] = (gx + kp[:, 2 * k]) * stride
+                lm[:, 2 * k + 1] = (gy + kp[:, 2 * k + 1]) * stride
+            parts.append(np.column_stack([x1, y1, bw, bh, lm, sc[keep]]).astype(np.float32))
+        if not parts:
+            return np.zeros((0, 15), dtype=np.float32)
+        rows = np.concatenate(parts, axis=0)
+        idxs = self.cv2.dnn.NMSBoxes(rows[:, :4].tolist(), rows[:, 14].tolist(), self.DET_THRESH, self.NMS_THRESH, top_k=5000)
+        if len(idxs) == 0:
+            return np.zeros((0, 15), dtype=np.float32)
+        rows = rows[np.asarray(idxs).reshape(-1)]
         rows[:, :14] /= s
         return rows
 
+    def _feature(self, face_bgr):
+        inp = face_bgr[:, :, ::-1].astype(np.float32).transpose(2, 0, 1)[None]
+        return unit(self.rec.run(None, {self.rec_in: inp})[0])
+
     def embed_row(self, bgr, row):
-        aligned = self.rec.alignCrop(bgr, row)
-        return unit(self.rec.feature(aligned))
+        lm = row[4:14].reshape(5, 2).astype(np.float64)
+        m = _umeyama_2d(lm, _FACE_REF)
+        aligned = self.cv2.warpAffine(bgr, m, (112, 112), borderValue=0)
+        return self._feature(aligned)
 
     def embed_box(self, bgr, box):
         """A face where a box says it is: found again in the area around it to
@@ -370,7 +454,7 @@ class Faces:
         if sx2 - sx1 < 4 or sy2 - sy1 < 4:
             return None, False
         face = self.cv2.resize(bgr[sy1:sy2, sx1:sx2], (112, 112), interpolation=self.cv2.INTER_AREA)
-        return unit(self.rec.feature(face)), False
+        return self._feature(face), False
 
     def run(self, im, boxes):
         bgr = np.asarray(im)[:, :, ::-1].copy()

@@ -38,6 +38,9 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved 
   const [angle, setAngle] = useState(0)
   const [mirror, setMirror] = useState(false)
   const [crop, setCrop] = useState(0)
+  const [brightness, setBrightness] = useState(0)
+  const [contrast, setContrast] = useState(0)
+  const [saturation, setSaturation] = useState(0)
   const [imageVersion, setImageVersion] = useState(0)
   const [live, setLive] = useState(false)
   const [desc, setDesc] = useState('')
@@ -92,7 +95,7 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved 
       return true
     } catch (e) { setError(errMsg(e)); return false } finally { setBusy(false) }
   }
-  const startEdit = () => { if (!canEdit) return; setEditing(e => !e); setAngle(0); setMirror(false); setCrop(0) }
+  const startEdit = () => { if (!canEdit) return; setEditing(e => !e); setAngle(0); setMirror(false); setCrop(0); setBrightness(0); setContrast(0); setSaturation(0) }
 
   useEffect(() => {
     const key = (e: KeyboardEvent) => {
@@ -140,6 +143,7 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved 
       }
       if (angle) edits.push({ op: 'rotate', angle })
       if (mirror) edits.push({ op: 'mirror', axis: 'horizontal' })
+      if (brightness || contrast || saturation) edits.push({ op: 'adjust', brightness, contrast, saturation })
       await photos.setEdits(asset.id, edits)
       setEditing(false); setImageVersion(v => v + 1); reload()
       toast('Edits saved. The new preview is on its way.')
@@ -190,7 +194,11 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved 
           ) : (
             <img key={asset.id + imageVersion} ref={pz.img} className={editing ? 'editing' : 'pz'} src={(!editing && hi) || thumb(detail, 'preview', !editing) + '&v=' + imageVersion}
               alt={detail.description || detail.name || 'Photo'} draggable={false}
-              style={editing ? { transform: `scaleX(${mirror ? -1 : 1}) rotate(${angle}deg)`, clipPath: crop ? `inset(${crop}%)` : undefined } : pz.style}
+              style={editing ? {
+                transform: `scaleX(${mirror ? -1 : 1}) rotate(${angle}deg)`,
+                clipPath: crop ? `inset(${crop}%)` : undefined,
+                filter: (brightness || contrast || saturation) ? `brightness(${Math.max(0.1, 1 + brightness / 100)}) contrast(${Math.max(0.1, 1 + contrast / 100)}) saturate(${Math.max(0, 1 + saturation / 100)})` : undefined,
+              } : pz.style}
               onError={() => setError('The preview is unavailable. The original may still be downloadable.')} />
           )}
           {!editing && index < assets.length - 1 && <button type="button" className="viewer-nav next" aria-label="Next photo" onClick={() => go(1)}><Icon name="chevron-right" size={26} /></button>}
@@ -238,11 +246,14 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved 
           <div className="edit-note"><b>Edit photo</b><small>The original stays untouched. Saving replaces earlier edits.</small></div>
           <button type="button" className="vpill" onClick={() => setAngle((angle + 90) % 360)}><Icon name="rotate" size={15} />Rotate</button>
           <button type="button" className={`vpill ${mirror ? 'on' : ''}`} onClick={() => setMirror(!mirror)}><Icon name="flip" size={15} />Mirror</button>
-          <label className="edit-crop">Crop edges <input type="range" min="0" max="40" value={crop} onChange={e => setCrop(+e.target.value)} /><span className="tnum">{crop}%</span></label>
+          <label className="edit-crop">Crop <input type="range" min="0" max="40" value={crop} onChange={e => setCrop(+e.target.value)} /><span className="tnum">{crop}%</span></label>
+          <label className="edit-crop">Light <input type="range" min="-80" max="80" value={brightness} onChange={e => setBrightness(+e.target.value)} /><span className="tnum">{brightness > 0 ? `+${brightness}` : brightness}</span></label>
+          <label className="edit-crop">Contrast <input type="range" min="-80" max="80" value={contrast} onChange={e => setContrast(+e.target.value)} /><span className="tnum">{contrast > 0 ? `+${contrast}` : contrast}</span></label>
+          <label className="edit-crop">Color <input type="range" min="-100" max="100" value={saturation} onChange={e => setSaturation(+e.target.value)} /><span className="tnum">{saturation > 0 ? `+${saturation}` : saturation}</span></label>
           <span className="spacer" />
           <button type="button" className="vpill" disabled={busy} onClick={revert}>Revert to original</button>
           <button type="button" className="vpill" onClick={() => setEditing(false)}>Cancel</button>
-          <button type="button" className="btn primary" disabled={busy || (!angle && !mirror && !crop)} onClick={saveEdits}>{busy ? 'Saving…' : 'Save edits'}</button>
+          <button type="button" className="btn primary" disabled={busy || (!angle && !mirror && !crop && !brightness && !contrast && !saturation)} onClick={saveEdits}>{busy ? 'Saving…' : 'Save edits'}</button>
         </div>
       )}
       {confirm && <Confirm title={detail.trashed ? 'Delete this photo for good?' : 'Move this photo to Recently deleted?'}

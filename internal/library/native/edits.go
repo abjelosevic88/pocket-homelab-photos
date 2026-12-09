@@ -17,7 +17,7 @@ import (
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
 )
 
-// The viewer's reversible edits (crop, rotate, mirror). The original is never
+// The viewer's reversible edits (crop, rotate, mirror, adjust). The original is never
 // touched: the edits are instructions in native_edits (live=1), and the
 // photo's pictures are made again from the original with them applied, beside
 // the unedited ones (thumbs/…/<id>-{thumbnail,preview,fullsize}-edited.*).
@@ -76,8 +76,16 @@ func planEdits(w, h int, edits []library.Edit) (int, int, []library.Edit, error)
 				return 0, 0, nil, library.Errorf(library.ErrInvalid, "mirror is horizontal or vertical")
 			}
 			out = append(out, library.Edit{Op: "mirror", Axis: axis})
+		case "adjust":
+			if e.Brightness < -100 || e.Brightness > 100 || e.Contrast < -100 || e.Contrast > 100 || e.Saturation < -100 || e.Saturation > 100 {
+				return 0, 0, nil, library.Errorf(library.ErrInvalid, "brightness, contrast and saturation are between -100 and 100")
+			}
+			if e.Brightness == 0 && e.Contrast == 0 && e.Saturation == 0 {
+				continue
+			}
+			out = append(out, library.Edit{Op: "adjust", Brightness: e.Brightness, Contrast: e.Contrast, Saturation: e.Saturation})
 		default:
-			return 0, 0, nil, library.Errorf(library.ErrInvalid, fmt.Sprintf("unknown edit %q: crop, rotate or mirror", e.Op))
+			return 0, 0, nil, library.Errorf(library.ErrInvalid, fmt.Sprintf("unknown edit %q: crop, rotate, mirror or adjust", e.Op))
 		}
 	}
 	return w, h, out, nil
@@ -272,6 +280,13 @@ func (s *Service) renderEdits(ctx context.Context, a *row, plan []library.Edit) 
 			}
 		case "mirror":
 			args = []string{"flip", cur, next, e.Axis}
+		case "adjust":
+			if err := s.applyAdjust(ctx, work, i, cur, next, e); err != nil {
+				return fail(err)
+			}
+			_ = os.Remove(cur)
+			cur = next
+			continue
 		default:
 			return fail(fmt.Errorf("unknown edit %q", e.Op))
 		}
@@ -317,4 +332,63 @@ func (s *Service) vipsSize(ctx context.Context, file string) (int, int, error) {
 		}
 	}
 	return dims[0], dims[1], nil
+}
+
+// applyAdjust applies brightness, contrast and saturation (-100..100) using libvips.
+// Brightness and contrast match CSS brightness(b) contrast(c); saturation scales LCH chroma.
+func (s *Service) applyAdjust(ctx context.Context, work string, step int, src, dst string, e library.Edit) error {
+	cur := src
+	tmp := func(tag string) string { return filepath.Join(work, fmt.Sprintf("adj-%d-%s.v", step, tag)) }
+	// Flatten alpha (e.g. RGBA PNG) to 3-band sRGB before colourspace/linear math.
+	if bands, err := s.vipsInt(ctx, cur, "bands"); err == nil && bands == 4 {
+		flat := tmp("flat")
+		if _, err := run(ctx, 3*time.Minute, s.tools.vipsCLI, "flatten", cur, flat); err != nil {
+			return err
+		}
+		cur = flat
+	}
+	if e.Brightness != 0 || e.Contrast != 0 {
+		b := max(0.1, 1.0+float64(e.Brightness)/100.0)
+		c := max(0.1, 1.0+float64(e.Contrast)/100.0)
+		a := b * c
+		off := 127.5 * (1.0 - c)
+		out := dst
+		if e.Saturation != 0 {
+			out = tmp("bc")
+		}
+		if _, err := run(ctx, 3*time.Minute, s.tools.vipsCLI, "linear", "--uchar", "--", cur, out,
+			strconv.FormatFloat(a, 'f', 4, 64), strconv.FormatFloat(off, 'f', 4, 64)); err != nil {
+			return err
+		}
+		cur = out
+	}
+	if e.Saturation != 0 {
+		sat := max(0.0, 1.0+float64(e.Saturation)/100.0)
+		lch := tmp("lch")
+		if _, err := run(ctx, 3*time.Minute, s.tools.vipsCLI, "colourspace", cur, lch, "lch"); err != nil {
+			return err
+		}
+		lch2 := tmp("lch2")
+		if _, err := run(ctx, 3*time.Minute, s.tools.vipsCLI, "linear", lch, lch2,
+			fmt.Sprintf("1 %.4f 1", sat), "0 0 0"); err != nil {
+			return err
+		}
+		srgb := tmp("srgb")
+		if _, err := run(ctx, 3*time.Minute, s.tools.vipsCLI, "colourspace", lch2, srgb, "srgb"); err != nil {
+			return err
+		}
+		if _, err := run(ctx, 3*time.Minute, s.tools.vipsCLI, "cast", srgb, dst, "uchar"); err != nil {
+			return err
+		}
+	}
+	return nil
+}
+
+func (s *Service) vipsInt(ctx context.Context, file, field string) (int, error) {
+	hdr := filepath.Join(filepath.Dir(s.tools.vipsCLI), "vipsheader")
+	out, err := run(ctx, time.Minute, hdr, "-f", field, file)
+	if err != nil {
+		return 0, err
+	}
+	return strconv.Atoi(strings.TrimSpace(string(out)))
 }

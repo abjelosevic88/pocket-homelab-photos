@@ -421,7 +421,8 @@ func (s *Service) hasZscale() bool {
 }
 
 // transcode makes a playable copy (H.264/AAC MP4, faststart) of a video. An
-// HDR video is tone-mapped to SDR, in software (the GPU paths don't tone-map).
+// HDR video is tone-mapped to SDR before encoding (VA-API still encodes the
+// tone-mapped frames on the GPU; QSV falls back to software for HDR).
 func (s *Service) transcode(ctx context.Context, p *probe, src, dst string) error {
 	if s.tools.ffmpeg == "" {
 		return errors.New("ffmpeg is not installed")
@@ -434,14 +435,21 @@ func (s *Service) transcode(ctx context.Context, p *probe, src, dst string) erro
 	h := strconv.Itoa(s.video.Height)
 	common := []string{"-map", "0:v:0", "-map", "0:a:0?", "-c:a", "aac", "-b:a", "128k", "-ac", "2", "-movflags", "+faststart", "-map_metadata", "0", "-f", "mp4", tmp}
 	tone := s.toneMap(p)
+	color := []string{}
+	if tone != "" {
+		color = []string{"-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"}
+	}
 	var args []string
 	switch {
-	case tone != "":
-		// tone-mapping is done on the CPU below
 	case s.video.Accel == "vaapi":
+		vf := "scale=-2:'min(" + h + ",ih)':flags=bicubic,format=nv12,hwupload"
+		if tone != "" {
+			vf = "scale=-2:'min(" + h + ",ih)':flags=bicubic," + tone + ",format=nv12,hwupload"
+		}
 		args = append([]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-vaapi_device", s.video.Device, "-i", src,
-			"-vf", "format=nv12,hwupload,scale_vaapi=w=-2:h='min(" + h + ",ih)'", "-c:v", "h264_vaapi", "-qp", "24"}, common...)
-	case s.video.Accel == "qsv":
+			"-vf", vf, "-c:v", "h264_vaapi", "-qp", "24"}, color...)
+		args = append(args, common...)
+	case s.video.Accel == "qsv" && tone == "":
 		args = append([]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-init_hw_device", "qsv=hw:" + s.video.Device, "-filter_hw_device", "hw", "-i", src,
 			"-vf", "format=nv12,hwupload=extra_hw_frames=64,scale_qsv=w=-1:h='min(" + h + ",ih)'", "-c:v", "h264_qsv", "-global_quality", "24"}, common...)
 	}
@@ -453,11 +461,9 @@ func (s *Service) transcode(ctx context.Context, p *probe, src, dst string) erro
 		}
 	}
 	vf := "scale=-2:'min(" + h + ",ih)':flags=bicubic,format=yuv420p"
-	color := []string{}
 	if tone != "" {
 		// made smaller first (still HDR, 10-bit), then tone-mapped: a quarter of the work at 4K
 		vf = "scale=-2:'min(" + h + ",ih)':flags=bicubic," + tone
-		color = []string{"-color_primaries", "bt709", "-color_trc", "bt709", "-colorspace", "bt709", "-color_range", "tv"}
 	}
 	args = append([]string{"-hide_banner", "-loglevel", "error", "-nostdin", "-y", "-threads", "2", "-i", src,
 		"-vf", vf, "-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-profile:v", "high", "-x264-params", "threads=2"}, color...)

@@ -98,9 +98,10 @@ type Service struct {
 	ml          mlState     // the ML add-on (ml.go)
 	vec         vecIndex    // smart search's vectors in memory
 	texts       textVecs    // the vectors of recent searches
-	views       viewCache   // month lists and visible photos until the catalog changes (viewcache.go)
-	personViews viewCache   // the same for a person's photos (they change with faces too)
-	faces       faceCache   // each person's faces with vectors, for matching new ones (faces.go)
+	views       viewCache    // month lists and visible photos until the catalog changes (viewcache.go)
+	personViews viewCache    // the same for a person's photos (they change with faces too)
+	partners    partnerCache // household partner shares shown in timeline (partners.go)
+	faces       faceCache    // each person's faces with vectors, for matching new ones (faces.go)
 	dupScan     atomic.Bool // a duplicates scan is running (duplicates.go)
 }
 

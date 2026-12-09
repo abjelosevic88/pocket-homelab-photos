@@ -10,6 +10,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"io"
 	"os"
 	"path/filepath"
 	"strconv"
@@ -47,7 +48,7 @@ type Share struct {
 	Owner                               int64
 	nonce, passHash                     string
 	Expires                             time.Time
-	AllowDownload, ShowMetadata         bool
+	AllowDownload, AllowUpload, ShowMetadata bool
 }
 
 // Protected says whether the link needs its password.
@@ -102,7 +103,7 @@ func (s *Service) linksOn() error {
 
 func (l *Lib) SharedLinks(ctx context.Context) ([]library.SharedLink, error) {
 	rows, err := l.s.r.QueryContext(ctx, `SELECT k.id, k.nonce, k.kind, COALESCE(k.album_id,''), k.label, k.password_hash<>'', k.expires_at,
-		k.allow_download, k.show_metadata, COALESCE(al.name,''), COALESCE(al.cover_id,'') FROM native_links k LEFT JOIN native_albums al ON al.id = k.album_id
+		k.allow_download, k.allow_upload, k.show_metadata, COALESCE(al.name,''), COALESCE(al.cover_id,'') FROM native_links k LEFT JOIN native_albums al ON al.id = k.album_id
 		WHERE k.owner_id=? ORDER BY k.created_at DESC`, l.u.ID)
 	if err != nil {
 		return nil, err
@@ -111,7 +112,7 @@ func (l *Lib) SharedLinks(ctx context.Context) ([]library.SharedLink, error) {
 	for rows.Next() {
 		var x library.SharedLink
 		var nonce string
-		if err := rows.Scan(&x.ID, &nonce, &x.Kind, &x.AlbumID, &x.Label, &x.Protected, &x.ExpiresAt, &x.AllowDownload, &x.ShowMetadata, &x.AlbumName, &x.CoverID); err != nil {
+		if err := rows.Scan(&x.ID, &nonce, &x.Kind, &x.AlbumID, &x.Label, &x.Protected, &x.ExpiresAt, &x.AllowDownload, &x.AllowUpload, &x.ShowMetadata, &x.AlbumName, &x.CoverID); err != nil {
 			rows.Close()
 			return nil, err
 		}
@@ -197,6 +198,9 @@ func (l *Lib) CreateSharedLink(ctx context.Context, in library.SharedLinkInput) 
 		}
 	case len(in.IDs) > 0:
 		kind = "photos"
+		if in.AllowUpload {
+			return nil, library.Errorf(library.ErrInvalid, "only an album link can accept uploads")
+		}
 		if len(in.IDs) > maxLinkPhotos {
 			return nil, library.Errorf(library.ErrInvalid, fmt.Sprintf("a link holds at most %d photos (share an album instead)", maxLinkPhotos))
 		}
@@ -210,8 +214,8 @@ func (l *Lib) CreateSharedLink(ctx context.Context, in library.SharedLinkInput) 
 			if err != nil {
 				return nil, err
 			}
-			if a.TrashedAt.Valid || a.LiveOf.Valid {
-				return nil, library.Errorf(library.ErrInvalid, "a photo in the trash can't be shared")
+			if a.TrashedAt.Valid || a.LiveOf.Valid || a.Locked {
+				return nil, library.Errorf(library.ErrInvalid, "a trashed or locked photo can't be shared")
 			}
 			ids = append(ids, a.ID)
 		}
@@ -228,8 +232,8 @@ func (l *Lib) CreateSharedLink(ctx context.Context, in library.SharedLinkInput) 
 	if kind == "album" {
 		album = in.AlbumID
 	}
-	if _, err := tx.ExecContext(ctx, `INSERT INTO native_links(id, owner_id, nonce, kind, album_id, label, password_hash, expires_at, allow_download, show_metadata, created_at)
-		VALUES(?,?,?,?,?,?,?,?,?,?,?)`, id, l.u.ID, nonce, kind, album, label, hash, exp.Format(time.RFC3339), in.AllowDownload, in.ShowMetadata, l.s.stamp()); err != nil {
+	if _, err := tx.ExecContext(ctx, `INSERT INTO native_links(id, owner_id, nonce, kind, album_id, label, password_hash, expires_at, allow_download, allow_upload, show_metadata, created_at)
+		VALUES(?,?,?,?,?,?,?,?,?,?,?,?)`, id, l.u.ID, nonce, kind, album, label, hash, exp.Format(time.RFC3339), in.AllowDownload, in.AllowUpload && kind == "album", in.ShowMetadata, l.s.stamp()); err != nil {
 		return nil, err
 	}
 	for i, aid := range ids {
@@ -308,8 +312,8 @@ func (s *Service) OpenShare(ctx context.Context, token string) (*Share, error) {
 	var sh Share
 	var exp string
 	err = s.qr(ctx, `SELECT k.id, k.kind, COALESCE(k.album_id,''), k.label, COALESCE(al.name,''), k.owner_id, k.nonce, k.password_hash, k.expires_at,
-		k.allow_download, k.show_metadata FROM native_links k LEFT JOIN native_albums al ON al.id = k.album_id WHERE k.id=?`, id).
-		Scan(&sh.ID, &sh.Kind, &sh.AlbumID, &sh.Label, &sh.AlbumName, &sh.Owner, &sh.nonce, &sh.passHash, &exp, &sh.AllowDownload, &sh.ShowMetadata)
+		k.allow_download, k.allow_upload, k.show_metadata FROM native_links k LEFT JOIN native_albums al ON al.id = k.album_id WHERE k.id=?`, id).
+		Scan(&sh.ID, &sh.Kind, &sh.AlbumID, &sh.Label, &sh.AlbumName, &sh.Owner, &sh.nonce, &sh.passHash, &exp, &sh.AllowDownload, &sh.AllowUpload, &sh.ShowMetadata)
 	if err != nil {
 		if errors.Is(err, sql.ErrNoRows) {
 			return nil, library.ErrNotFound
@@ -379,7 +383,7 @@ func (s *Service) Opened(ctx context.Context, sh *Share) {
 
 // shareFrom is the FROM and WHERE of the photos a link shows (args: the link's).
 func shareFrom(sh *Share) (string, []any) {
-	base := ` a.trashed_at IS NULL AND a.live_of IS NULL AND a.status<>'new'`
+	base := ` a.trashed_at IS NULL AND a.locked = 0 AND a.live_of IS NULL AND a.status<>'new'`
 	// only the link owner's own photos, whatever else is in the album: a photo
 	// someone else added, or one the owner may only look at, is never published
 	base += ` AND a.owner_id=?`
@@ -387,6 +391,25 @@ func shareFrom(sh *Share) (string, []any) {
 		return ` FROM native_assets a JOIN native_album_assets x ON x.asset_id = a.id WHERE x.album_id=? AND` + base, []any{sh.AlbumID, sh.Owner}
 	}
 	return ` FROM native_assets a JOIN native_link_assets x ON x.asset_id = a.id WHERE x.link_id=? AND` + base, []any{sh.ID, sh.Owner}
+}
+
+// ShareUpload takes a guest's photo/video on an upload-enabled album link,
+// ingests it into the link owner's library, and adds it to the album.
+func (s *Service) ShareUpload(ctx context.Context, sh *Share, name string, body io.Reader) (*library.Uploaded, error) {
+	if !sh.AllowUpload || sh.Kind != "album" || sh.AlbumID == "" {
+		return nil, library.ErrNotFound
+	}
+	up, err := s.Ingest(ctx, sh.Owner, library.Upload{Name: name, Body: body})
+	if err != nil {
+		return nil, err
+	}
+	now := s.stamp()
+	if _, err := s.w.ExecContext(ctx, `INSERT OR IGNORE INTO native_album_assets(album_id, asset_id, added_by, added_at) VALUES(?,?,?,?)`,
+		sh.AlbumID, up.ID, sh.Owner, now); err != nil {
+		return nil, err
+	}
+	_, _ = s.w.ExecContext(ctx, `UPDATE native_albums SET updated_at=? WHERE id=?`, now, sh.AlbumID)
+	return up, nil
 }
 
 // ShareAssets is a page of the link's photos (oldest first for an album, as chosen for photos) and how many there are.

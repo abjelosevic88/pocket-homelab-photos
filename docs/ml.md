@@ -272,10 +272,10 @@ by hand) through the matching again with them. The settings are kept as JSON in 
 
 **On an Intel GPU.** The `-openvino` image (`ghcr.io/…/pocket-homelab-photos-ml:latest-openvino`, amd64) has
 OpenVINO's onnxruntime; with `/dev/dri` passed in (`docker-compose.gpu.yml`, `RENDER_GID` = the group of
-`/dev/dri/renderD128`) smart search's models run on the GPU (`ML_DEVICE=auto`, the default, uses it when it is
-there; `cpu` never; `gpu` says so in the log when it can't). Faces and text stay on the CPU. Measured on an
-i5-10500T (UHD 630): the same vectors (cosine 0.999999 against the CPU's), 80 ms a photo against the CPU's 50 ms
-with all cores: the GPU doesn't make it faster here, it leaves the CPU free while a big library is read.
+`/dev/dri/renderD128`) both smart search (CLIP) and faces (YuNet + SFace) run on the GPU (`ML_DEVICE=auto`, the
+default, uses it when it is there; `cpu` never; `gpu` says so in the log when it can't). Text (OCR) stays on the CPU.
+Measured on an i5-10500T (UHD 630): identical vectors (cosine 0.999999 against CPU for both CLIP and SFace), YuNet
+face detection drops from ~56 ms CPU to ~11 ms on the GPU, leaving CPU cores free for thumbnails and video.
 
 | Variable | Default | |
 |---|---|---|

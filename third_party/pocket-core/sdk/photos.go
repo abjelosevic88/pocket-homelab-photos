@@ -87,6 +87,7 @@ type PhotoAsset struct {
 	Favorite    bool             `json:"favorite"`
 	Archived    bool             `json:"archived"`
 	Trashed     bool             `json:"trashed"`
+	Locked      bool             `json:"locked,omitempty"` // in the person's PIN-locked folder
 	Edited      bool             `json:"edited,omitempty"` // the viewer's edits are applied to its pictures
 	Width       int              `json:"width,omitempty"`
 	Height      int              `json:"height,omitempty"`
@@ -140,9 +141,11 @@ type PhotoQuery struct {
 	Favorite *bool  `json:"favorite,omitempty"`
 	// Archived: nil is the library (not archived) unless an album, a person,
 	// a place or a text is asked for, which see both; true only the archive.
-	Archived *bool  `json:"archived,omitempty"`
-	Trashed  bool   `json:"trashed,omitempty"` // only recently deleted
-	AlbumID  string `json:"album_id,omitempty"`
+	Archived     *bool  `json:"archived,omitempty"`
+	Trashed      bool   `json:"trashed,omitempty"`       // only recently deleted
+	Locked       bool   `json:"locked,omitempty"`        // only the person's locked folder (unlocked session required)
+	PartnerEmail string `json:"partner_email,omitempty"` // only one partner's shared library
+	AlbumID      string `json:"album_id,omitempty"`
 	PersonID string `json:"person_id,omitempty"`
 	City     string `json:"city,omitempty"`
 	From     string `json:"from,omitempty"`   // taken at or after, RFC 3339
@@ -186,13 +189,16 @@ type PhotoStack struct {
 
 // PhotoEdit is one step of the viewer's reversible edits (PUT …/edits {"edits":[…]}).
 type PhotoEdit struct {
-	Op     string `json:"op"` // "crop", "rotate" or "mirror"
-	X      int    `json:"x,omitempty"`
-	Y      int    `json:"y,omitempty"`
-	Width  int    `json:"width,omitempty"`
-	Height int    `json:"height,omitempty"`
-	Angle  int    `json:"angle,omitempty"` // degrees clockwise
-	Axis   string `json:"axis,omitempty"`  // "horizontal" or "vertical"
+	Op         string `json:"op"` // "crop", "rotate", "mirror" or "adjust"
+	X          int    `json:"x,omitempty"`
+	Y          int    `json:"y,omitempty"`
+	Width      int    `json:"width,omitempty"`
+	Height     int    `json:"height,omitempty"`
+	Angle      int    `json:"angle,omitempty"`      // degrees clockwise
+	Axis       string `json:"axis,omitempty"`       // "horizontal" or "vertical"
+	Brightness int    `json:"brightness,omitempty"` // -100..100 (for "adjust")
+	Contrast   int    `json:"contrast,omitempty"`   // -100..100 (for "adjust")
+	Saturation int    `json:"saturation,omitempty"` // -100..100 (for "adjust")
 }
 
 type PhotoBucket struct {
@@ -282,6 +288,7 @@ type PhotoSharedLink struct {
 	Protected     bool     `json:"protected,omitempty"` // a password is needed
 	ExpiresAt     string   `json:"expires_at,omitempty"`
 	AllowDownload bool     `json:"allow_download"`
+	AllowUpload   bool     `json:"allow_upload,omitempty"`
 	ShowMetadata  bool     `json:"show_metadata"`
 	AlbumID       string   `json:"album_id,omitempty"`
 	AlbumName     string   `json:"album_name,omitempty"`
@@ -297,6 +304,7 @@ type PhotoSharedLinkInput struct {
 	Password      string   `json:"password,omitempty"`
 	ExpiresAt     string   `json:"expires_at,omitempty"`
 	AllowDownload bool     `json:"allow_download"`
+	AllowUpload   bool     `json:"allow_upload,omitempty"`
 	ShowMetadata  bool     `json:"show_metadata"`
 }
 

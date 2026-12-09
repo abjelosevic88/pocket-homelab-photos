@@ -59,7 +59,15 @@ func (s *Service) viewsFor(ctx context.Context, where string) (c *viewCache, rev
 	return c, rev, true
 }
 
-func viewKey(where string, args []any) string { return where + "\x00" + fmt.Sprint(args...) }
+func viewKey(where string, args []any) string {
+	var b strings.Builder
+	b.WriteString(where)
+	for _, a := range args {
+		b.WriteByte(0)
+		fmt.Fprint(&b, a)
+	}
+	return b.String()
+}
 
 // at moves the visible photos on to rev (emptied when the catalog moved on);
 // false for a rev older than the one kept (a reader that started before a

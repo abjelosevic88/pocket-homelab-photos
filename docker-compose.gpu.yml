@@ -1,11 +1,21 @@
-# Smart search on an Intel GPU (OpenVINO), next to docker-compose.yml:
+# Smart search, faces (OpenVINO) and video transcoding (VA-API) on an Intel GPU,
+# next to docker-compose.yml:
 #
+#   RENDER_GID=$(stat -c %g /dev/dri/renderD128) \
 #   ML_IMAGE=ghcr.io/abjelosevic88/pocket-homelab-photos-ml:latest-openvino \
 #   docker compose -f docker-compose.yml -f docker-compose.gpu.yml --profile ml up -d
 #
-# The GPU is reached through /dev/dri; the add-on runs as uid 1000, so it is
-# given the group that owns the render node (RENDER_GID, `stat -c %g /dev/dri/renderD128`).
+# The GPU is reached through /dev/dri; both containers run as uid 1000, so they
+# are given the group that owns the render node (RENDER_GID).
 services:
+  pocket-photos:
+    environment:
+      NATIVE_VIDEO_ACCEL: ${NATIVE_VIDEO_ACCEL:-vaapi}
+    devices:
+      - /dev/dri:/dev/dri
+    group_add:
+      - "${RENDER_GID:?set RENDER_GID to the group of /dev/dri/renderD128}"
+
   pocket-photos-ml:
     devices:
       - /dev/dri:/dev/dri

@@ -58,42 +58,77 @@ func errFeature(err error) library.Feature {
 func (l *Lib) Stats(ctx context.Context) (*library.Stats, error) {
 	var st library.Stats
 	err := l.s.qr(ctx, `SELECT COALESCE(SUM(kind='image'),0), COALESCE(SUM(kind='video'),0) FROM native_assets a
-		WHERE a.owner_id=? AND a.trashed_at IS NULL AND a.archived=0 AND a.live_of IS NULL AND a.status<>'new'`, l.u.ID).Scan(&st.Images, &st.Videos)
+		WHERE a.owner_id=? AND a.trashed_at IS NULL AND a.archived=0 AND a.locked=0 AND a.live_of IS NULL AND a.status<>'new'`, l.u.ID).Scan(&st.Images, &st.Videos)
 	st.Total = st.Images + st.Videos
 	return &st, err
 }
 
 // where builds the filter of a query: the clause and its arguments.
-func (l *Lib) where(q library.Query) (string, []any) { return l.whereText(q, true) }
+func (l *Lib) where(ctx context.Context, q library.Query) (string, []any) {
+	return l.whereText(ctx, q, true)
+}
 
 // whereText is where, with the words left out when withText is false (smart
 // search matches them itself); the other rules stay as for a text search.
-func (l *Lib) whereText(q library.Query, withText bool) (string, []any) {
+func (l *Lib) whereText(ctx context.Context, q library.Query, withText bool) (string, []any) {
 	var w []string
 	var args []any
-	if q.AlbumID != "" {
-		w = append(w, `a.id IN (SELECT asset_id FROM native_album_assets WHERE album_id=?) AND EXISTS (SELECT 1 FROM native_albums al
-			WHERE al.id=? AND (al.owner_id=? OR EXISTS (SELECT 1 FROM native_album_members m WHERE m.album_id=al.id AND m.user_id=?)))`)
-		args = append(args, q.AlbumID, q.AlbumID, l.u.ID, l.u.ID)
-	} else {
-		w = append(w, `a.owner_id=?`)
+	if q.Locked {
+		if !VaultUnlocked(ctx) {
+			return `0`, nil
+		}
+		w = append(w, `a.owner_id=? AND a.locked=1 AND a.trashed_at IS NULL`)
 		args = append(args, l.u.ID)
+	} else {
+		w = append(w, `a.locked=0`)
+		switch {
+		case q.AlbumID != "":
+			w = append(w, `a.id IN (SELECT asset_id FROM native_album_assets WHERE album_id=?) AND EXISTS (SELECT 1 FROM native_albums al
+				WHERE al.id=? AND (al.owner_id=? OR EXISTS (SELECT 1 FROM native_album_members m WHERE m.album_id=al.id AND m.user_id=?)))`)
+			args = append(args, q.AlbumID, q.AlbumID, l.u.ID, l.u.ID)
+		case q.PartnerEmail != "":
+			w = append(w, `a.owner_id = (SELECT p.owner_id FROM native_partners p JOIN users u ON u.id=p.owner_id WHERE p.partner_id=? AND lower(u.email)=lower(?)) AND a.archived=0`)
+			args = append(args, l.u.ID, strings.TrimSpace(q.PartnerEmail))
+		default:
+			partners := []int64(nil)
+			if !q.Trashed && q.Archived == nil && q.PersonID == "" {
+				partners = l.s.timelinePartners(ctx, l.u.ID)
+			}
+			if len(partners) > 0 {
+				qs := strings.Repeat(",?", len(partners))
+				w = append(w, `a.owner_id IN (?`+qs+`)`)
+				args = append(args, l.u.ID)
+				for _, pid := range partners {
+					args = append(args, pid)
+				}
+				// partner libraries never leak their archived photos into a shared timeline
+				if q.City != "" || q.Text != "" {
+					w = append(w, `(a.owner_id=? OR a.archived=0)`)
+					args = append(args, l.u.ID)
+				}
+			} else {
+				w = append(w, `a.owner_id=?`)
+				args = append(args, l.u.ID)
+			}
+		}
 	}
 	w = append(w, `a.live_of IS NULL AND a.status<>'new'`)
 	// a stack shows as its primary photo
 	w = append(w, `(a.stack_id IS NULL OR a.id = (SELECT primary_id FROM native_stacks WHERE id=a.stack_id))`)
-	if q.Trashed {
-		w = append(w, `a.trashed_at IS NOT NULL`)
-	} else {
-		w = append(w, `a.trashed_at IS NULL`)
-	}
-	if !q.Trashed {
-		switch {
-		case q.Archived != nil:
-			w = append(w, `a.archived=?`)
-			args = append(args, *q.Archived)
-		case q.AlbumID == "" && q.PersonID == "" && q.City == "" && q.Text == "":
-			w = append(w, `a.archived=0`)
+	if !q.Locked {
+		if q.Trashed {
+			w = append(w, `a.trashed_at IS NOT NULL`)
+		} else {
+			w = append(w, `a.trashed_at IS NULL`)
+		}
+		if !q.Trashed && q.PartnerEmail == "" {
+			switch {
+			case q.Archived != nil:
+				w = append(w, `a.archived=?`)
+				args = append(args, *q.Archived)
+			case q.AlbumID == "" && q.PersonID == "" && q.City == "" && q.Text == "":
+				w = append(w, `a.archived=0`)
+			}
 		}
 	}
 	if q.Kind == "image" || q.Kind == "video" {
@@ -169,7 +204,7 @@ func ftsQuery(text, col string) string {
 }
 
 func (l *Lib) Timeline(ctx context.Context, q library.Query) ([]library.Bucket, error) {
-	where, args := l.where(q)
+	where, args := l.where(ctx, q)
 	views, rev, cache := l.s.viewsFor(ctx, where)
 	// words search native_search, which native_rev doesn't follow: counted each time
 	if !cache || strings.TrimSpace(q.Text) != "" {
@@ -248,14 +283,14 @@ const smartMax = 1000
 func (l *Lib) Search(ctx context.Context, q library.Query) (*library.Page, error) {
 	if t := strings.TrimSpace(q.Text); t != "" && q.Match == "smart" && q.Order != "random" {
 		// without the ML add-on (off, or away now) this is the metadata search below
-		where, args := l.whereText(q, false)
+		where, args := l.whereText(ctx, q, false)
 		among := func() ([]string, error) { return l.s.visibleIDs(ctx, where, args) }
 		if cands, ok := l.s.smartCandidates(ctx, t, smartMax, among); ok {
 			// then what the metadata search finds (a person's or a place's name), after the pictures that show it
 			return l.smartSearch(ctx, q, append(cands, l.s.metadataCandidates(ctx, t, where, args, cands)...))
 		}
 	}
-	where, args := l.where(q)
+	where, args := l.where(ctx, q)
 	col := "a.sort_at"
 	if q.Sort == "added" {
 		col = "a.added_at"
@@ -399,7 +434,7 @@ func (l *Lib) smartSearch(ctx context.Context, q library.Query, cands []scored) 
 		limit = 100
 	}
 	limit = min(limit, 1000)
-	where, args := l.whereText(q, false)
+	where, args := l.whereText(ctx, q, false)
 	found := map[string]*row{}
 	for i := 0; i < len(cands); i += 500 {
 		chunk := cands[i:min(len(cands), i+500)]
@@ -478,7 +513,7 @@ func (l *Lib) random(ctx context.Context, where string, args []any, q library.Qu
 
 func (l *Lib) Map(ctx context.Context) ([]library.Marker, error) {
 	rows, err := l.s.r.QueryContext(ctx, `SELECT a.id, a.lat, a.lon, a.city, a.state, a.country FROM native_assets a
-		WHERE a.owner_id=? AND a.lat IS NOT NULL AND a.trashed_at IS NULL AND a.archived=0 AND a.live_of IS NULL ORDER BY a.sort_at DESC`, l.u.ID)
+		WHERE a.owner_id=? AND a.lat IS NOT NULL AND a.trashed_at IS NULL AND a.archived=0 AND a.locked=0 AND a.live_of IS NULL ORDER BY a.sort_at DESC`, l.u.ID)
 	if err != nil {
 		return nil, err
 	}
@@ -501,7 +536,7 @@ func (l *Lib) Memories(ctx context.Context, on string) ([]library.Memory, error)
 		day = l.s.now().In(l.s.tz)
 	}
 	rows, err := l.s.r.QueryContext(ctx, `SELECT `+rowCols+` FROM native_assets a WHERE a.owner_id=? AND substr(a.sort_at,6,5)=?
-		AND substr(a.sort_at,1,4) < ? AND a.trashed_at IS NULL AND a.archived=0 AND a.live_of IS NULL AND a.status<>'new'
+		AND substr(a.sort_at,1,4) < ? AND a.trashed_at IS NULL AND a.archived=0 AND a.locked=0 AND a.live_of IS NULL AND a.status<>'new'
 		ORDER BY a.sort_at DESC LIMIT 500`, l.u.ID, day.Format("01-02"), day.Format("2006"))
 	if err != nil {
 		return nil, err
@@ -1006,9 +1041,9 @@ func (l *Lib) Albums(ctx context.Context) ([]library.Album, error) {
 	rows, err := l.s.r.QueryContext(ctx, `WITH vis AS (SELECT al.id FROM native_albums al WHERE al.owner_id=? OR EXISTS
 			(SELECT 1 FROM native_album_members m WHERE m.album_id=al.id AND m.user_id=?)),
 		st AS (SELECT aa.album_id, COUNT(1) n, MIN(a.sort_at) lo, MAX(a.sort_at) hi FROM native_album_assets aa
-			JOIN native_assets a ON a.id=aa.asset_id WHERE aa.album_id IN (SELECT id FROM vis) AND a.trashed_at IS NULL GROUP BY aa.album_id)
+			JOIN native_assets a ON a.id=aa.asset_id WHERE aa.album_id IN (SELECT id FROM vis) AND a.trashed_at IS NULL AND a.locked=0 GROUP BY aa.album_id)
 		SELECT al.id, al.name, al.description, COALESCE(al.cover_id, (SELECT a.id FROM native_album_assets aa JOIN native_assets a ON a.id=aa.asset_id
-			WHERE aa.album_id=al.id AND a.trashed_at IS NULL ORDER BY a.sort_at DESC LIMIT 1), ''),
+			WHERE aa.album_id=al.id AND a.trashed_at IS NULL AND a.locked=0 ORDER BY a.sort_at DESC LIMIT 1), ''),
 			COALESCE(st.n, 0), st.lo, st.hi, EXISTS (SELECT 1 FROM native_album_members m WHERE m.album_id=al.id)
 		FROM native_albums al JOIN vis ON vis.id=al.id LEFT JOIN st ON st.album_id=al.id
 		ORDER BY al.updated_at DESC`, l.u.ID, l.u.ID)
@@ -1092,6 +1127,10 @@ func (l *Lib) AddToAlbum(ctx context.Context, id string, ids []string) (*library
 		a, err := l.asset(ctx, aid)
 		if err != nil {
 			ch.Failed = append(ch.Failed, library.Failure{ID: ids[i], Reason: "not found"})
+			continue
+		}
+		if a.Locked {
+			ch.Failed = append(ch.Failed, library.Failure{ID: ids[i], Reason: "locked"})
 			continue
 		}
 		res, err := l.s.w.ExecContext(ctx, `INSERT OR IGNORE INTO native_album_assets(album_id, asset_id, added_by, added_at) VALUES(?,?,?,?)`, id, a.ID, l.u.ID, now)
