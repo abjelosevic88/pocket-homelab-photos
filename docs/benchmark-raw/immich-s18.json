@@ -1,0 +1,610 @@
+{
+ "system": "immich",
+ "set": "s18",
+ "meta": {
+  "system": "immich",
+  "set": "s18",
+  "t0": 1796748584.05902,
+  "expected_files": 18837,
+  "server_image": "ghcr.io/immich-app/immich-server:v3.4.2@sha256:fc880c1bf665b4aab1e74c15e56ab871225989cd546536e6b77e771869af06bd",
+  "ml_image": "ghcr.io/immich-app/immich-machine-learning:v3-openvino@sha256:97f60b06c5938c326d3ba416bcf24bc94d233f34554c05f3b76336f98ffd5ea9",
+  "src": "/home/abjelosevic88/media/photos/upload/48198b33-d060-4b68-a89a-6f5947b3c0af",
+  "data": "/mnt/storage/photos-bench/immich-s18",
+  "library": "65409dd0-f480-4585-8c45-914e55b7f212",
+  "note": "the run script stopped after the import (a stalled poller, see docs/benchmark.md); latency, disk and idle-after-restart were taken from the same stack restarted at 22:09"
+ },
+ "milestones_s": {
+  "ingested": 10.2,
+  "browsable": 9170.4,
+  "processed": 11320.4,
+  "ml_done": 9190.4
+ },
+ "partial": false,
+ "catalog_with_metadata_s": 1920.2,
+ "peak_ram_mb": 11854,
+ "peak_ram_at_s": 6299,
+ "peak_ram_per_container_mb": {
+  "photosbench-immich-server": 10489,
+  "photosbench-immich-ml": 946,
+  "photosbench-immich-db": 401,
+  "photosbench-immich-redis": 18
+ },
+ "peak_anon_mb": 4523,
+ "peak_swap_mb": 1379,
+ "peak_cgroup_highwater_sum_mb": 14377,
+ "max_ram_each_container_mb": {
+  "photosbench-immich-server": 10489,
+  "photosbench-immich-ml": 1444,
+  "photosbench-immich-db": 668,
+  "photosbench-immich-redis": 20
+ },
+ "cpu_s_import_total": 82586.6,
+ "cpu_s_import_per_container": {
+  "photosbench-immich-server": 78748.0,
+  "photosbench-immich-ml": 3103.8,
+  "photosbench-immich-db": 591.6,
+  "photosbench-immich-redis": 143.2
+ },
+ "cpu_s_to_browsable": 69378.8,
+ "idle_ram_mb": 1006,
+ "idle_anon_mb": 552,
+ "idle_ram_per_container_mb": {
+  "photosbench-immich-server": 755,
+  "photosbench-immich-ml": 50,
+  "photosbench-immich-db": 190,
+  "photosbench-immich-redis": 12
+ },
+ "idle_cpu_pct_of_one_core": 4.73,
+ "idle_window_s": 298,
+ "empty_stack_ram_mb": 2238,
+ "empty_stack_anon_mb": 1970,
+ "empty_stack_ram_per_container_mb": {
+  "photosbench-immich-server": 1556,
+  "photosbench-immich-ml": 127,
+  "photosbench-immich-db": 550,
+  "photosbench-immich-redis": 5
+ },
+ "empty_stack_cpu_pct_of_one_core": 24.41,
+ "empty_stack_window_s": 118,
+ "disk": {
+  "thumbs": 4515598336,
+  "encoded_video": 28191449088,
+  "postgres_dir": 489291776,
+  "postgres_db_size": 361177891,
+  "upload_other": 32768,
+  "ml_models": 3080146944,
+  "generated": 33196339200
+ },
+ "latency": {
+  "system": "immich",
+  "base": "http://127.0.0.1:18462",
+  "n": 200,
+  "months": [
+   "2026-08",
+   "2018-07",
+   "2026-11",
+   "2026-10",
+   "2018-03"
+  ],
+  "cities": [
+   "Banja Luka",
+   "Prijedor",
+   "Tolmin",
+   "Jezero",
+   "Tivat",
+   "Zagreb",
+   "Stockholm",
+   "Lamovita",
+   "Trogir",
+   "Bronzani Majdan"
+  ],
+  "smart": [
+   "a dog",
+   "beach at sunset",
+   "snowy mountains",
+   "birthday cake",
+   "a red car",
+   "city street at night",
+   "food on a plate",
+   "people at a party",
+   "forest path",
+   "boat on a lake"
+  ],
+  "auth": {
+   "api_key": {
+    "buckets": {
+     "n": 200,
+     "variants": 1,
+     "p50_ms": 10.3,
+     "p95_ms": 11.67,
+     "p99_ms": 13.62,
+     "mean_ms": 10.49,
+     "max_ms": 15.54,
+     "results_per_variant": [
+      135
+     ],
+     "example": "/api/timeline/buckets?visibility=timeline&isTrashed=false&order=desc"
+    },
+    "month": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 5.02,
+     "p95_ms": 7.45,
+     "p99_ms": 9.48,
+     "mean_ms": 5.46,
+     "max_ms": 12.96,
+     "results_per_variant": [
+      421,
+      480,
+      356,
+      348,
+      334
+     ],
+     "example": "/api/timeline/bucket?timeBucket=2026-08-01&visibility=timeline&isTrashed=false&order=desc"
+    },
+    "month_search": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 15.79,
+     "p95_ms": 23.47,
+     "p99_ms": 28.32,
+     "mean_ms": 15.81,
+     "max_ms": 31.49,
+     "results_per_variant": [
+      421,
+      480,
+      356,
+      348,
+      336
+     ],
+     "example": {
+      "path": "/api/search/metadata",
+      "body": {
+       "filter": {
+        "trashedAt": {
+         "eq": null
+        },
+        "visibility": {
+         "eq": "timeline"
+        },
+        "takenAt": {
+         "gte": "2026-08-01T00:00:00.000Z",
+         "lte": "2026-08-31T23:59:59.000Z"
+        }
+       },
+       "size": 1000,
+       "withExif": true,
+       "orderBy": {
+        "field": "fileCreatedAt",
+        "direction": "desc"
+       }
+      }
+     }
+    },
+    "page120": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 6.46,
+     "p95_ms": 11.4,
+     "p99_ms": 12.18,
+     "mean_ms": 6.96,
+     "max_ms": 13.94,
+     "results_per_variant": [
+      120,
+      120,
+      120,
+      120,
+      120
+     ],
+     "example": {
+      "path": "/api/search/metadata",
+      "body": {
+       "filter": {
+        "trashedAt": {
+         "eq": null
+        },
+        "visibility": {
+         "eq": "timeline"
+        },
+        "takenAt": {
+         "lt": "2026-09-01T00:00:00.000Z"
+        }
+       },
+       "size": 120,
+       "withExif": true,
+       "orderBy": {
+        "field": "fileCreatedAt",
+        "direction": "desc"
+       }
+      }
+     }
+    },
+    "city": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 6.02,
+     "p95_ms": 22.85,
+     "p99_ms": 24.25,
+     "mean_ms": 7.58,
+     "max_ms": 32.71,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      0,
+      100,
+      84,
+      100,
+      47,
+      50
+     ],
+     "example": {
+      "path": "/api/search/metadata",
+      "body": {
+       "filter": {
+        "trashedAt": {
+         "eq": null
+        },
+        "city": {
+         "eq": "Banja Luka"
+        }
+       },
+       "size": 100,
+       "withExif": true
+      }
+     }
+    },
+    "smart": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 79.67,
+     "p95_ms": 96.26,
+     "p99_ms": 115.9,
+     "mean_ms": 81.75,
+     "max_ms": 129.42,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "example": {
+      "path": "/api/search/smart",
+      "body": {
+       "query": "a dog",
+       "size": 100,
+       "withExif": true,
+       "filter": {
+        "trashedAt": {
+         "eq": null
+        }
+       }
+      }
+     }
+    }
+   },
+   "session_bearer": {
+    "buckets": {
+     "n": 200,
+     "variants": 1,
+     "p50_ms": 10.32,
+     "p95_ms": 17.64,
+     "p99_ms": 18.11,
+     "mean_ms": 11.09,
+     "max_ms": 18.48,
+     "results_per_variant": [
+      135
+     ],
+     "example": "/api/timeline/buckets?visibility=timeline&isTrashed=false&order=desc"
+    },
+    "month": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 5.02,
+     "p95_ms": 7.0,
+     "p99_ms": 8.99,
+     "mean_ms": 5.4,
+     "max_ms": 14.08,
+     "results_per_variant": [
+      421,
+      480,
+      356,
+      348,
+      334
+     ],
+     "example": "/api/timeline/bucket?timeBucket=2026-08-01&visibility=timeline&isTrashed=false&order=desc"
+    },
+    "month_search": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 16.16,
+     "p95_ms": 25.46,
+     "p99_ms": 29.99,
+     "mean_ms": 16.94,
+     "max_ms": 33.77,
+     "results_per_variant": [
+      421,
+      480,
+      356,
+      348,
+      336
+     ],
+     "example": {
+      "path": "/api/search/metadata",
+      "body": {
+       "filter": {
+        "trashedAt": {
+         "eq": null
+        },
+        "visibility": {
+         "eq": "timeline"
+        },
+        "takenAt": {
+         "gte": "2026-08-01T00:00:00.000Z",
+         "lte": "2026-08-31T23:59:59.000Z"
+        }
+       },
+       "size": 1000,
+       "withExif": true,
+       "orderBy": {
+        "field": "fileCreatedAt",
+        "direction": "desc"
+       }
+      }
+     }
+    },
+    "page120": {
+     "n": 200,
+     "variants": 5,
+     "p50_ms": 6.52,
+     "p95_ms": 10.97,
+     "p99_ms": 16.39,
+     "mean_ms": 7.22,
+     "max_ms": 18.69,
+     "results_per_variant": [
+      120,
+      120,
+      120,
+      120,
+      120
+     ],
+     "example": {
+      "path": "/api/search/metadata",
+      "body": {
+       "filter": {
+        "trashedAt": {
+         "eq": null
+        },
+        "visibility": {
+         "eq": "timeline"
+        },
+        "takenAt": {
+         "lt": "2026-09-01T00:00:00.000Z"
+        }
+       },
+       "size": 120,
+       "withExif": true,
+       "orderBy": {
+        "field": "fileCreatedAt",
+        "direction": "desc"
+       }
+      }
+     }
+    },
+    "city": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 5.81,
+     "p95_ms": 22.41,
+     "p99_ms": 23.34,
+     "mean_ms": 7.27,
+     "max_ms": 25.02,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      0,
+      100,
+      84,
+      100,
+      47,
+      50
+     ],
+     "example": {
+      "path": "/api/search/metadata",
+      "body": {
+       "filter": {
+        "trashedAt": {
+         "eq": null
+        },
+        "city": {
+         "eq": "Banja Luka"
+        }
+       },
+       "size": 100,
+       "withExif": true
+      }
+     }
+    },
+    "smart": {
+     "n": 200,
+     "variants": 10,
+     "p50_ms": 80.69,
+     "p95_ms": 93.92,
+     "p99_ms": 113.38,
+     "mean_ms": 82.43,
+     "max_ms": 119.39,
+     "results_per_variant": [
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100,
+      100
+     ],
+     "example": {
+      "path": "/api/search/smart",
+      "body": {
+       "query": "a dog",
+       "size": 100,
+       "withExif": true,
+       "filter": {
+        "trashedAt": {
+         "eq": null
+        }
+       }
+      }
+     }
+    }
+   }
+  }
+ },
+ "idle-clean": {
+  "window_s": 298,
+  "per_container": {
+   "photosbench-immich-server": {
+    "used_mb": 737,
+    "anon_mb": 671,
+    "cpu_pct_of_one_core": 0.3
+   },
+   "photosbench-immich-ml": {
+    "used_mb": 391,
+    "anon_mb": 121,
+    "cpu_pct_of_one_core": 1.87
+   },
+   "photosbench-immich-db": {
+    "used_mb": 140,
+    "anon_mb": 35,
+    "cpu_pct_of_one_core": 0.05
+   },
+   "photosbench-immich-redis": {
+    "used_mb": 7,
+    "anon_mb": 4,
+    "cpu_pct_of_one_core": 0.21
+   }
+  },
+  "used_mb": 1275,
+  "anon_mb": 831,
+  "cpu_pct_of_one_core": 2.43
+ },
+ "final_counts": {
+  "queues": {
+   "thumbnailGeneration": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "metadataExtraction": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "videoConversion": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "faceDetection": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "facialRecognition": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "smartSearch": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "duplicateDetection": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "backgroundTask": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "storageTemplateMigration": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "migration": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "search": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "sidecar": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "library": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "notifications": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "backupDatabase": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "ocr": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "workflow": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "integrityCheck": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   },
+   "editor": {
+    "active": 0,
+    "waiting": 0,
+    "failed": 0
+   }
+  },
+  "assets": 18837,
+  "visible": 14891,
+  "thumbs": 15193,
+  "metadata": 18837,
+  "smart": 15186,
+  "faces_done": 15186,
+  "faces": 7888,
+  "people": 416,
+  "videos_encoded": 4470
+ }
+}

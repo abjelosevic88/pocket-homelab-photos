@@ -1,0 +1,34 @@
+{
+ "pocket-photos": {
+  "used_mb": 14,
+  "anon_mb": 8,
+  "swap_mb": 2,
+  "cpu_pct_of_one_core": 0.18
+ },
+ "immich_server": {
+  "used_mb": 679,
+  "anon_mb": 608,
+  "swap_mb": 519,
+  "cpu_pct_of_one_core": 0.74
+ },
+ "immich_machine_learning": {
+  "used_mb": 181,
+  "anon_mb": 85,
+  "swap_mb": 62,
+  "cpu_pct_of_one_core": 3.56
+ },
+ "immich_postgres": {
+  "used_mb": 108,
+  "anon_mb": 11,
+  "swap_mb": 341,
+  "cpu_pct_of_one_core": 0.15
+ },
+ "immich_redis": {
+  "used_mb": 16,
+  "anon_mb": 5,
+  "swap_mb": 7,
+  "cpu_pct_of_one_core": 0.38
+ },
+ "immich_total_used_mb": 984,
+ "window_s": 298
+}

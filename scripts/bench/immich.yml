@@ -1,0 +1,46 @@
+# Bench stack: a throwaway Immich (the pinned 3.4.2 server, the 3.4.1 OpenVINO ML image the live
+# install runs, Postgres + Valkey pinned as in docker-compose.yml), no memory limits (as live),
+# only on 127.0.0.1. The photo set is mounted read-only and imported as an external library.
+# Driven by immich.sh; its own project name, containers, ports and folders (not the immich-live
+# test stack, not the live Immich).
+name: photosbench-immich
+services:
+  immich-server:
+    image: ${IMMICH_SERVER_IMAGE:?}
+    container_name: photosbench-immich-server
+    environment:
+      TZ: Europe/Sarajevo
+      DB_HOSTNAME: database
+      DB_USERNAME: postgres
+      DB_PASSWORD: postgres
+      DB_DATABASE_NAME: immich
+      REDIS_HOSTNAME: redis
+    ports:
+      - "127.0.0.1:${IMMICH_PORT:-18462}:2283"
+    volumes:
+      - ${BENCH_DATA:?}/upload:/data
+      - ${BENCH_SRC:?}:/mnt/set:ro
+    depends_on: [redis, database]
+  immich-machine-learning:
+    image: ${IMMICH_ML_IMAGE:?}
+    container_name: photosbench-immich-ml
+    environment:
+      TZ: Europe/Sarajevo
+    devices:
+      - /dev/dri:/dev/dri                # OpenVINO on the iGPU, as live
+    volumes:
+      - ${IMMICH_MODELS:?}:/cache
+  redis:
+    image: docker.io/valkey/valkey:9@sha256:8e8d64b405ce18f41b8e5ee20aa4687a8ed0022d1298f2ce31cdcf3a76e09411
+    container_name: photosbench-immich-redis
+  database:
+    image: ghcr.io/immich-app/postgres:14-vectorchord0.4.3-pgvectors0.2.0@sha256:bcf63357191b76a916ae5eb93464d65c07511da41e3bf7a8416db519b40b1c23
+    container_name: photosbench-immich-db
+    environment:
+      POSTGRES_USER: postgres
+      POSTGRES_PASSWORD: postgres
+      POSTGRES_DB: immich
+      POSTGRES_INITDB_ARGS: --data-checksums
+    volumes:
+      - ${BENCH_DATA:?}/postgres:/var/lib/postgresql/data
+    shm_size: 128mb
