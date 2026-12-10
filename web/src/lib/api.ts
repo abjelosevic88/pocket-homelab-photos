@@ -1,5 +1,5 @@
 // Minimal fetch wrapper for the JSON API, the library (Pocket's contract) and the clouds.
-import type { Album, AlbumChange, Asset, Bucket, CloudAccount, CloudItem, CloudItemsPage, CloudMarker, CloudProvider, DuplicateGroup, Face, Features, MapMarker, Memory, Partner, Partners, People, Person, PhotoPage, PhotoQuery, SharedLink, Stats, VaultStatus } from './types'
+import type { Album, AlbumActivityItem, AlbumChange, Asset, Bucket, CloudAccount, CloudItem, CloudItemsPage, CloudMarker, CloudProvider, DuplicateGroup, Face, Features, MapMarker, Memory, Partner, Partners, People, Person, PhotoPage, PhotoQuery, SharedLink, Stats, VaultStatus } from './types'
 export class ApiError extends Error {
   status: number
   data: Record<string, unknown>
@@ -56,7 +56,7 @@ export const photos = {
   map: (signal?: AbortSignal) => api.get<MapMarker[]>(`${PHOTOS}/map`, signal),
   memories: (signal?: AbortSignal) => api.get<Memory[]>(`${PHOTOS}/memories`, signal),
   asset: (id: string, signal?: AbortSignal) => api.get<Asset>(`${PHOTOS}/assets/${id}`, signal),
-  update: (id: string, p: { favorite?: boolean; archived?: boolean; description?: string; rating?: number }) => api.patch<Asset>(`${PHOTOS}/assets/${id}`, p),
+  update: (id: string, p: { favorite?: boolean; archived?: boolean; description?: string; rating?: number; taken_at?: string; lat?: number; lon?: number; clear_location?: boolean }) => api.patch<Asset>(`${PHOTOS}/assets/${id}`, p),
   updateMany: (ids: string[], p: { favorite?: boolean; archived?: boolean }) => api.patch<void>(`${PHOTOS}/assets`, { ids, ...p }),
   trash: (ids: string[], force = false) => api.post<void>(`${PHOTOS}/assets/trash`, { ids, force }),
   restore: (ids: string[]) => api.post<void>(`${PHOTOS}/assets/restore`, { ids }),
@@ -66,6 +66,12 @@ export const photos = {
   albums: (signal?: AbortSignal) => api.get<Album[]>(`${PHOTOS}/albums`, signal),
   createAlbum: (name: string, ids: string[] = []) => api.post<Album>(`${PHOTOS}/albums`, { name, ids }),
   renameAlbum: (id: string, name: string) => api.patch<Album>(`${PHOTOS}/albums/${id}`, { name }),
+  updateAlbum: (id: string, p: { name?: string; description?: string; cover_id?: string }) => api.patch<Album>(`${PHOTOS}/albums/${id}`, p),
+  albumActivity: (albumId: string, signal?: AbortSignal) => api.get<{ items: AlbumActivityItem[] }>(`${PHOTOS}/albums/${albumId}/activity`, signal),
+  addAlbumActivity: (albumId: string, p: { asset_id?: string; kind: 'comment' | 'like'; body?: string }) => api.post<AlbumActivityItem>(`${PHOTOS}/albums/${albumId}/activity`, p),
+  deleteAlbumActivity: (albumId: string, activityId: string) => api.del<void>(`${PHOTOS}/albums/${albumId}/activity/${activityId}`),
+  createCollage: (ids: string[]) => api.post<Asset>(`${PHOTOS}/creations/collage`, { ids }),
+  createAnimation: (ids: string[], delay_ms = 550) => api.post<Asset>(`${PHOTOS}/creations/animation`, { ids, delay_ms }),
   deleteAlbum: (id: string) => api.del<void>(`${PHOTOS}/albums/${id}`),
   addToAlbum: (id: string, ids: string[]) => api.post<AlbumChange>(`${PHOTOS}/albums/${id}/assets`, { ids }),
   removeFromAlbum: (id: string, ids: string[]) => api.del<AlbumChange>(`${PHOTOS}/albums/${id}/assets`, { ids }),

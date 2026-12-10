@@ -3,7 +3,7 @@ import { useEffect, useState } from 'react'
 import { photos } from '../lib/api'
 import { useApp } from '../lib/app-context'
 import { plural, thumb } from '../lib/photos'
-import type { Album } from '../lib/types'
+import type { Album, AlbumActivityItem } from '../lib/types'
 import { Icon } from './icons'
 import { Select } from './Select'
 import { CopyField, Field, Modal, Switch, errMsg, useToast } from './ui'
@@ -167,6 +167,91 @@ export function AlbumPeopleDialog({ albumId, onClose }: { albumId: string; onClo
         ) : <p className="muted small">Nobody else uses Pocket Photos here yet. People show up once they have signed in.</p>)}
         {album && !mine && user?.email && <button type="button" className="btn" disabled={busy} onClick={() => run(() => photos.unshareAlbum(albumId, user.email), 'You left the album').then(onClose)}>Leave this album</button>}
         {err && <div className="callout danger"><Icon name="alert" size={15} /><span>{err}</span></div>}
+      </div>
+    </Modal>
+  )
+}
+
+export function AlbumActivityDialog({ albumId, albumName, onClose }: { albumId: string; albumName: string; onClose: () => void }) {
+  const { toast } = useToast()
+  const [items, setItems] = useState<AlbumActivityItem[]>([])
+  const [loading, setLoading] = useState(true)
+  const [body, setBody] = useState('')
+  const [busy, setBusy] = useState(false)
+
+  const load = async () => {
+    try {
+      const r = await photos.albumActivity(albumId)
+      setItems(r.items || [])
+    } catch (e) { toast(errMsg(e), 'err') } finally { setLoading(false) }
+  }
+
+  useEffect(() => { load() }, [albumId]) // eslint-disable-line react-hooks/exhaustive-deps
+
+  const myLike = items.find(i => i.kind === 'like' && !i.asset_id && i.mine)
+
+  const toggleLike = async () => {
+    setBusy(true)
+    try {
+      if (myLike) {
+        await photos.deleteAlbumActivity(albumId, myLike.id)
+        setItems(old => old.filter(x => x.id !== myLike.id))
+      } else {
+        const added = await photos.addAlbumActivity(albumId, { kind: 'like' })
+        setItems(old => (old.some(x => x.id === added.id) ? old : [...old, added]))
+      }
+    } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
+  }
+
+  const send = async () => {
+    const text = body.trim()
+    if (!text) return
+    setBusy(true)
+    try {
+      const added = await photos.addAlbumActivity(albumId, { kind: 'comment', body: text })
+      setItems(old => [...old, added])
+      setBody('')
+    } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
+  }
+
+  const remove = async (item: AlbumActivityItem) => {
+    setBusy(true)
+    try {
+      await photos.deleteAlbumActivity(albumId, item.id)
+      setItems(old => old.filter(x => x.id !== item.id))
+    } catch (e) { toast(errMsg(e), 'err') } finally { setBusy(false) }
+  }
+
+  return (
+    <Modal title={`Activity · ${albumName}`} onClose={onClose} size="">
+      <div className="stack">
+        {loading ? <p className="muted small">Loading activity…</p>
+          : !items.length ? <p className="muted small">No comments or likes yet. Be the first to say something or like this album.</p>
+          : (
+            <ul className="stack tight" style={{ listStyle: 'none', padding: 0, margin: 0, maxHeight: 340, overflowY: 'auto' }}>
+              {items.map(it => (
+                <li key={it.id} className="row" style={{ alignItems: 'flex-start', gap: 10, padding: '8px 10px', borderRadius: 10, background: 'var(--surface-2)' }}>
+                  <Icon name={it.kind === 'like' ? 'heart' : 'activity'} size={15} />
+                  <div className="grow">
+                    <div className="row" style={{ gap: 6, alignItems: 'baseline' }}>
+                      <b className="small">{it.user_name || it.user_email || 'Member'}</b>
+                      <span className="muted xsmall">{new Date(it.created_at).toLocaleString()}</span>
+                    </div>
+                    <div className="small">{it.kind === 'like' ? (it.asset_id ? 'Liked a photo' : 'Liked this album') : it.body}</div>
+                  </div>
+                  {it.asset_id && <img src={thumb(it.asset_id)} alt="" style={{ width: 38, height: 38, borderRadius: 6, objectFit: 'cover' }} />}
+                  {it.mine && <button type="button" className="btn ghost icon-only sm" aria-label="Delete" disabled={busy} onClick={() => remove(it)}><Icon name="trash" size={14} /></button>}
+                </li>
+              ))}
+            </ul>
+          )}
+        <form className="row" style={{ gap: 8 }} onSubmit={e => { e.preventDefault(); send() }}>
+          <button type="button" className={`btn sm ${myLike ? 'primary' : ''}`} disabled={busy} onClick={toggleLike}>
+            <Icon name="heart" size={14} />{myLike ? 'Liked' : 'Like'}
+          </button>
+          <input className="grow" value={body} onChange={e => setBody(e.target.value)} placeholder="Add a comment…" aria-label="Add a comment" maxLength={2000} />
+          <button type="submit" className="btn primary sm" disabled={busy || !body.trim()}>Send</button>
+        </form>
       </div>
     </Modal>
   )

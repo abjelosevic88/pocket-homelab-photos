@@ -183,7 +183,13 @@ export interface PhotoQuery {
   partner_email?: string
   album_id?: string
   person_id?: string
+  person_ids?: string[]
   city?: string
+  state?: string
+  country?: string
+  make?: string
+  model?: string
+  rating_min?: number
   from?: string
   until?: string
   before?: string
@@ -209,6 +215,18 @@ export interface Album {
 }
 
 export interface AlbumChange { done: string[]; failed?: { id: string; reason: string }[] }
+
+export interface AlbumActivityItem {
+  id: string
+  album_id: string
+  asset_id?: string
+  user_email?: string
+  user_name?: string
+  kind: 'comment' | 'like'
+  body?: string
+  created_at: string
+  mine: boolean
+}
 
 export interface Person {
   id: string

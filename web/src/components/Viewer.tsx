@@ -15,13 +15,15 @@ import { FacesPanel } from './Faces'
 
 const RATINGS = [{ value: 0, label: 'Unrated' }, ...[1, 2, 3, 4, 5].map(n => ({ value: n, label: '★'.repeat(n) }))]
 
-export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved }: {
+export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved, albumId, onAlbumChanged }: {
   assets: Asset[]
   index: number
   setIndex: (n: number) => void
   onClose: () => void
   onUpdated: (a: Asset) => void
   onRemoved: () => void
+  albumId?: string
+  onAlbumChanged?: () => void
 }) {
   const { status, feature } = useApp()
   const photolab = (status?.photolab_url || '').replace(/\/$/, '')
@@ -44,6 +46,11 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved 
   const [imageVersion, setImageVersion] = useState(0)
   const [live, setLive] = useState(false)
   const [desc, setDesc] = useState('')
+  const [editDate, setEditDate] = useState(false)
+  const [dateDraft, setDateDraft] = useState('')
+  const [editLoc, setEditLoc] = useState(false)
+  const [latDraft, setLatDraft] = useState('')
+  const [lonDraft, setLonDraft] = useState('')
   const ref = useRef<HTMLDivElement>(null)
   const touch = useRef(0)
   const [hi, setHi] = useState<string | null>(null)
@@ -60,7 +67,7 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved 
   useEffect(() => { localStorage.setItem('pp-info', info ? '1' : '0') }, [info])
   useEffect(() => {
     let live = true
-    setDetail(asset); setDesc(asset.description || ''); setEditing(false); setConfirm(false); pz.reset(); setHi(null); hiTried.current = false; setError(''); setLive(false)
+    setDetail(asset); setDesc(asset.description || ''); setEditing(false); setEditDate(false); setEditLoc(false); setConfirm(false); pz.reset(); setHi(null); hiTried.current = false; setError(''); setLive(false)
     photos.asset(asset.id).then(a => { if (live) { setDetail(a); setDesc(a.description || '') } }).catch(e => { if (live) setError(errMsg(e)) })
     return () => { live = false }
   }, [asset.id]) // eslint-disable-line react-hooks/exhaustive-deps
@@ -86,7 +93,7 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved 
     return () => clearInterval(t)
   }, [slide, index, assets.length, setIndex])
 
-  async function update(v: { favorite?: boolean; archived?: boolean; description?: string; rating?: number }, ok?: string) {
+  async function update(v: { favorite?: boolean; archived?: boolean; description?: string; rating?: number; taken_at?: string; lat?: number; lon?: number; clear_location?: boolean }, ok?: string) {
     setBusy(true)
     try {
       const a = await photos.update(asset.id, v)
@@ -219,10 +226,60 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved 
               {desc !== (detail.description || '') && <div className="row"><button type="submit" className="btn sm primary" disabled={busy}>Save description</button><button type="button" className="btn sm ghost" onClick={() => setDesc(detail.description || '')}>Cancel</button></div>}
             </form>
             <dl className="info-list">
-              <div><Icon name="calendar" size={16} /><dd><b>{fmtDate(takenAt(detail), { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}</b><span>{fmtTime(takenAt(detail))}</span></dd></div>
+              <div><Icon name="calendar" size={16} /><dd>
+                <div className="row" style={{ alignItems: 'center', gap: 6 }}>
+                  <b className="grow">{fmtDate(takenAt(detail), { weekday: 'short', day: 'numeric', month: 'long', year: 'numeric' })}</b>
+                  {!detail.trashed && <button type="button" className="btn ghost sm" onClick={() => {
+                    const t = takenAt(detail)
+                    setDateDraft(t ? t.slice(0, 16) : new Date().toISOString().slice(0, 16))
+                    setEditDate(v => !v)
+                  }}>{editDate ? 'Cancel' : 'Edit'}</button>}
+                </div>
+                <span>{fmtTime(takenAt(detail))}</span>
+                {editDate && (
+                  <form className="stack tight" style={{ marginTop: 6 }} onSubmit={async e => {
+                    e.preventDefault()
+                    if (!dateDraft) return
+                    const iso = new Date(dateDraft).toISOString()
+                    if (await update({ taken_at: iso }, 'Date updated')) setEditDate(false)
+                  }}>
+                    <input type="datetime-local" value={dateDraft} onChange={e => setDateDraft(e.target.value)} aria-label="Date and time" />
+                    <div className="row"><button type="submit" className="btn sm primary" disabled={busy || !dateDraft}>Save date</button></div>
+                  </form>
+                )}
+              </dd></div>
               <div><Icon name="image" size={16} /><dd><b className="ellipsis">{detail.name}</b><span>{bytes(detail.size || 0)}{w && h ? ` · ${w} × ${h}` : ''}{w && h ? ` · ${((w * h) / 1e6).toFixed(1)} MP` : ''}</span></dd></div>
               {(cam.make || cam.model) && <div><Icon name="monitor" size={16} /><dd><b>{[cam.make, cam.model].filter(Boolean).join(' ')}</b><span>{[cam.lens, cam.f_number ? 'ƒ/' + cam.f_number : '', cam.exposure ? cam.exposure + ' s' : '', cam.focal_length ? cam.focal_length + ' mm' : '', cam.iso ? 'ISO ' + cam.iso : ''].filter(Boolean).join(' · ')}</span></dd></div>}
-              {(place.city || place.country) && <div><Icon name="pin" size={16} /><dd><b>{[place.city, place.state].filter(Boolean).join(', ') || place.country}</b><span>{place.city ? place.country : ''}{place.lat != null && place.lon != null && <> {place.city ? '· ' : ''}<a target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/?mlat=${place.lat}&mlon=${place.lon}#map=14/${place.lat}/${place.lon}`}>{place.lat.toFixed(4)}, {place.lon.toFixed(4)}</a></>}</span></dd></div>}
+              <div><Icon name="pin" size={16} /><dd>
+                <div className="row" style={{ alignItems: 'center', gap: 6 }}>
+                  <b className="grow">{[place.city, place.state].filter(Boolean).join(', ') || place.country || (place.lat != null && place.lon != null ? 'Custom location' : 'No location')}</b>
+                  {!detail.trashed && <button type="button" className="btn ghost sm" onClick={() => {
+                    setLatDraft(place.lat != null ? String(place.lat) : '')
+                    setLonDraft(place.lon != null ? String(place.lon) : '')
+                    setEditLoc(v => !v)
+                  }}>{editLoc ? 'Cancel' : (place.lat != null ? 'Edit' : 'Add')}</button>}
+                </div>
+                {(place.city || place.lat != null) && <span>{place.city ? place.country : ''}{place.lat != null && place.lon != null && <> {place.city ? '· ' : ''}<a target="_blank" rel="noreferrer" href={`https://www.openstreetmap.org/?mlat=${place.lat}&mlon=${place.lon}#map=14/${place.lat}/${place.lon}`}>{place.lat.toFixed(4)}, {place.lon.toFixed(4)}</a></>}</span>}
+                {editLoc && (
+                  <form className="stack tight" style={{ marginTop: 6 }} onSubmit={async e => {
+                    e.preventDefault()
+                    const lat = parseFloat(latDraft), lon = parseFloat(lonDraft)
+                    if (Number.isNaN(lat) || Number.isNaN(lon)) { setError('Enter valid latitude and longitude'); return }
+                    if (await update({ lat, lon }, 'Location updated')) setEditLoc(false)
+                  }}>
+                    <div className="row" style={{ gap: 6 }}>
+                      <input type="number" step="any" placeholder="Latitude" value={latDraft} onChange={e => setLatDraft(e.target.value)} aria-label="Latitude" />
+                      <input type="number" step="any" placeholder="Longitude" value={lonDraft} onChange={e => setLonDraft(e.target.value)} aria-label="Longitude" />
+                    </div>
+                    <div className="row">
+                      <button type="submit" className="btn sm primary" disabled={busy || !latDraft || !lonDraft}>Save location</button>
+                      {place.lat != null && <button type="button" className="btn sm ghost" disabled={busy} onClick={async () => {
+                        if (await update({ clear_location: true }, 'Location cleared')) setEditLoc(false)
+                      }}>Clear</button>}
+                    </div>
+                  </form>
+                )}
+              </dd></div>
             </dl>
             {feature('faces').status !== 'unsupported' && !isVideo(detail)
               ? <FacesPanel key={asset.id} asset={detail} onChanged={() => photos.asset(asset.id).then(a => { setDetail(a); onUpdated(a) }).catch(() => {})} />
@@ -235,6 +292,14 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved 
             <div className="info-row"><span className="grow">Rating</span><Select value={detail.rating || 0} options={RATINGS} onChange={v => update({ rating: v || 0 })} label="Rating" size="sm" className="inline" /></div>
             <div className="row wrap">
               <button type="button" className="btn sm" disabled={busy} onClick={() => update({ archived: !detail.archived }, detail.archived ? 'Back in the library' : 'Archived')}><Icon name="archive" size={14} />{detail.archived ? 'Move to library' : 'Archive'}</button>
+              {albumId && !detail.trashed && <button type="button" className="btn sm" disabled={busy} onClick={async () => {
+                setBusy(true)
+                try { await photos.updateAlbum(albumId, { cover_id: detail.id }); toast('Album cover updated'); onAlbumChanged?.() } catch (e) { setError(errMsg(e)) } finally { setBusy(false) }
+              }}><Icon name="album" size={14} />Set as cover</button>}
+              {albumId && !detail.trashed && <button type="button" className="btn sm" disabled={busy} onClick={async () => {
+                setBusy(true)
+                try { await photos.addAlbumActivity(albumId, { asset_id: detail.id, kind: 'like' }); toast('Liked in album') } catch (e) { setError(errMsg(e)) } finally { setBusy(false) }
+              }}><Icon name="heart" size={14} />Like in album</button>}
               {detail.trashed && <button type="button" className="btn sm" onClick={restore}><Icon name="undo" size={14} />Restore</button>}
             </div>
             <LinkedFrom kind="photo" id={asset.id} />
