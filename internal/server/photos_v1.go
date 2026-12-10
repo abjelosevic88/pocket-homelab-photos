@@ -15,6 +15,7 @@ import (
 
 	core "github.com/abjelosevic88/pocket-homelab-core/sdk"
 	"github.com/abjelosevic88/pocket-homelab-photos/internal/library"
+	"github.com/abjelosevic88/pocket-homelab-photos/internal/library/native"
 	"github.com/go-chi/chi/v5"
 )
 
@@ -73,6 +74,11 @@ func (s *Server) photosRoutes(r chi.Router) {
 		r.Delete("/photos/albums/{id}/assets", s.handleLibAlbumRemove)
 		r.Put("/photos/albums/{id}/members", s.handleLibShareAlbum)
 		r.Delete("/photos/albums/{id}/members", s.handleLibUnshareAlbum)
+		r.Get("/photos/albums/{id}/activity", s.handleLibAlbumActivity)
+		r.Post("/photos/albums/{id}/activity", s.handleLibAddAlbumActivity)
+		r.Delete("/photos/albums/{id}/activity/{activity_id}", s.handleLibDeleteAlbumActivity)
+		r.Post("/photos/creations/collage", s.handleLibCreateCollage)
+		r.Post("/photos/creations/animation", s.handleLibCreateAnimation)
 
 		r.Get("/photos/people", s.handleLibPeople)
 		r.Get("/photos/people/{id}", s.handleLibPerson)
@@ -197,7 +203,7 @@ func (s *Server) handleLibSearch(w http.ResponseWriter, r *http.Request) {
 		writeErr(w, 400, "invalid search")
 		return
 	}
-	for _, id := range []string{q.AlbumID, q.PersonID} {
+	for _, id := range append([]string{q.AlbumID, q.PersonID}, q.PersonIDs...) {
 		if id != "" && !assetIDRe.MatchString(id) {
 			writeErr(w, 400, "not an id: "+id)
 			return
@@ -726,10 +732,16 @@ func (s *Server) handleLibRenameAlbum(w http.ResponseWriter, r *http.Request) {
 	if id == "" {
 		return
 	}
-	var in struct {
-		Name string `json:"name"`
+	var in native.AlbumPatch
+	if err := decode(r, &in); err != nil {
+		writeErr(w, 400, "invalid album change")
+		return
 	}
-	if err := decode(r, &in); err != nil || strings.TrimSpace(in.Name) == "" || len(in.Name) > 200 {
+	if in.Description != nil || in.CoverID != nil {
+		s.handleLibUpdateAlbumNative(w, r, id, in)
+		return
+	}
+	if in.Name == nil || strings.TrimSpace(*in.Name) == "" || len(*in.Name) > 200 {
 		writeErr(w, 400, "give the album a name")
 		return
 	}
@@ -737,7 +749,7 @@ func (s *Server) handleLibRenameAlbum(w http.ResponseWriter, r *http.Request) {
 	if l == nil {
 		return
 	}
-	a, err := l.RenameAlbum(r.Context(), id, strings.TrimSpace(in.Name))
+	a, err := l.RenameAlbum(r.Context(), id, strings.TrimSpace(*in.Name))
 	if err != nil {
 		s.libFail(w, r, err)
 		return

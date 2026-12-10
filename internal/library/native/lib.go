@@ -126,7 +126,7 @@ func (l *Lib) whereText(ctx context.Context, q library.Query, withText bool) (st
 			case q.Archived != nil:
 				w = append(w, `a.archived=?`)
 				args = append(args, *q.Archived)
-			case q.AlbumID == "" && q.PersonID == "" && q.City == "" && q.Text == "":
+			case q.AlbumID == "" && q.PersonID == "" && len(q.PersonIDs) == 0 && q.City == "" && q.Country == "" && q.State == "" && q.Make == "" && q.Model == "" && q.RatingMin == 0 && q.Text == "":
 				w = append(w, `a.archived=0`)
 			}
 		}
@@ -143,9 +143,35 @@ func (l *Lib) whereText(ctx context.Context, q library.Query, withText bool) (st
 		w = append(w, `EXISTS (SELECT 1 FROM native_faces f WHERE f.asset_id=a.id AND f.person_id=?)`)
 		args = append(args, q.PersonID)
 	}
+	for _, pid := range q.PersonIDs {
+		if pid != "" {
+			w = append(w, `EXISTS (SELECT 1 FROM native_faces f WHERE f.asset_id=a.id AND f.person_id=?)`)
+			args = append(args, pid)
+		}
+	}
 	if q.City != "" {
 		w = append(w, `a.city=?`)
 		args = append(args, q.City)
+	}
+	if q.State != "" {
+		w = append(w, `lower(a.state)=lower(?)`)
+		args = append(args, strings.TrimSpace(q.State))
+	}
+	if q.Country != "" {
+		w = append(w, `lower(a.country)=lower(?)`)
+		args = append(args, strings.TrimSpace(q.Country))
+	}
+	if q.Make != "" {
+		w = append(w, `lower(a.make) LIKE '%' || lower(?) || '%'`)
+		args = append(args, strings.TrimSpace(q.Make))
+	}
+	if q.Model != "" {
+		w = append(w, `lower(a.model) LIKE '%' || lower(?) || '%'`)
+		args = append(args, strings.TrimSpace(q.Model))
+	}
+	if q.RatingMin > 0 {
+		w = append(w, `a.rating>=?`)
+		args = append(args, q.RatingMin)
 	}
 	for _, c := range []struct{ v, op string }{{q.From, ">="}, {q.Until, "<="}, {q.Before, "<"}} {
 		if c.v == "" {
@@ -615,6 +641,38 @@ func (l *Lib) UpdateAssets(ctx context.Context, ids []string, p library.Patch) e
 			return library.Errorf(library.ErrInvalid, "a rating is 1 to 5 (0 clears it)")
 		}
 		set, args = append(set, "rating=?"), append(args, *p.Rating)
+	}
+	if p.TakenAt != nil {
+		raw := strings.TrimSpace(*p.TakenAt)
+		if raw == "" {
+			return library.Errorf(library.ErrInvalid, "taken_at cannot be empty")
+		}
+		var localStr, isoStr string
+		if t, err := time.Parse(time.RFC3339, raw); err == nil {
+			localStr = clockString(t)
+			isoStr = t.UTC().Format(time.RFC3339)
+		} else if t, err := time.Parse("2006-01-02T15:04:05", raw); err == nil {
+			localStr = t.Format("2006-01-02T15:04:05")
+			isoStr = ""
+		} else {
+			return library.Errorf(library.ErrInvalid, "taken_at must be RFC 3339 or YYYY-MM-DDTHH:MM:SS")
+		}
+		set = append(set, "taken_local=?", "taken=?", "sort_at=?")
+		args = append(args, localStr, isoStr, localStr)
+	}
+	if p.ClearLocation {
+		set = append(set, "lat=NULL", "lon=NULL", "city=''", "state=''", "country=''")
+	} else if p.Lat != nil && p.Lon != nil {
+		lat, lon := *p.Lat, *p.Lon
+		if lat < -90 || lat > 90 || lon < -180 || lon > 180 {
+			return library.Errorf(library.ErrInvalid, "invalid latitude or longitude")
+		}
+		var city, state, country string
+		if place, ok := geonames.Lookup(lat, lon); ok {
+			city, state, country = place.City, place.State, place.Country
+		}
+		set = append(set, "lat=?", "lon=?", "city=?", "state=?", "country=?")
+		args = append(args, lat, lon, city, state, country)
 	}
 	if len(set) == 0 {
 		return nil

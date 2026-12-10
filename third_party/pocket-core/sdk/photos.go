@@ -146,8 +146,14 @@ type PhotoQuery struct {
 	Locked       bool   `json:"locked,omitempty"`        // only the person's locked folder (unlocked session required)
 	PartnerEmail string `json:"partner_email,omitempty"` // only one partner's shared library
 	AlbumID      string `json:"album_id,omitempty"`
-	PersonID string `json:"person_id,omitempty"`
-	City     string `json:"city,omitempty"`
+	PersonID  string   `json:"person_id,omitempty"`
+	PersonIDs []string `json:"person_ids,omitempty"` // photos containing all listed people
+	City      string   `json:"city,omitempty"`
+	State     string   `json:"state,omitempty"`
+	Country   string   `json:"country,omitempty"`
+	Make      string   `json:"make,omitempty"`
+	Model     string   `json:"model,omitempty"`
+	RatingMin int      `json:"rating_min,omitempty"`
 	From     string `json:"from,omitempty"`   // taken at or after, RFC 3339
 	Until    string `json:"until,omitempty"`  // taken at or before, RFC 3339
 	Before   string `json:"before,omitempty"` // taken before, RFC 3339 (a timeline jump)
@@ -170,7 +176,11 @@ type PhotoPatch struct {
 	Favorite    *bool   `json:"favorite,omitempty"`
 	Archived    *bool   `json:"archived,omitempty"`
 	Description *string `json:"description,omitempty"`
-	Rating      *int    `json:"rating,omitempty"` // 0 clears it
+	Rating        *int     `json:"rating,omitempty"` // 0 clears it
+	TakenAt       *string  `json:"taken_at,omitempty"`
+	Lat           *float64 `json:"lat,omitempty"`
+	Lon           *float64 `json:"lon,omitempty"`
+	ClearLocation bool     `json:"clear_location,omitempty"`
 }
 
 // PhotoUploaded is the answer to an upload (multipart POST PhotosAssetsPath:
