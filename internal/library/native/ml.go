@@ -842,6 +842,8 @@ func (s *Service) smartCandidates(ctx context.Context, text string, n int, among
 	if v == nil {
 		fail := func(err error) ([]scored, bool) {
 			switch {
+			case ctx.Err() != nil:
+				// the person typed on (the browser dropped this search): nothing went wrong
 			case errors.Is(err, mlclient.ErrLoading):
 				s.log.Info("smart search: the add-on is loading the model for other languages; the metadata search answers meanwhile")
 			case errors.Is(err, mlclient.ErrUnavailable):

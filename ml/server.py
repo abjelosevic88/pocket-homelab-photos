@@ -56,7 +56,7 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 from PIL import Image, ImageOps
 
-VERSION = "0.4.0"
+VERSION = "0.4.1"
 CACHE = os.environ.get("ML_CACHE", "/cache")
 PORT = int(os.environ.get("ML_PORT", "3003"))
 THREADS = int(os.environ.get("ML_THREADS", "0") or 0)  # onnxruntime threads per model (0: its own choice)
@@ -703,6 +703,19 @@ def parse_boxes(v):
     return out
 
 
+# the other end closed the connection: normal when Pocket Photos gives up on an answer
+CLIENT_GONE = (BrokenPipeError, ConnectionResetError, ConnectionAbortedError)
+
+
+class Server(ThreadingHTTPServer):
+    daemon_threads = True
+
+    def handle_error(self, request, client_address):
+        if isinstance(sys.exc_info()[1], CLIENT_GONE):
+            return
+        super().handle_error(request, client_address)
+
+
 class Handler(BaseHTTPRequestHandler):
     server_version = "pocket-photos-ml/" + VERSION
     protocol_version = "HTTP/1.1"
@@ -712,11 +725,16 @@ class Handler(BaseHTTPRequestHandler):
 
     def reply(self, code, obj):
         b = json.dumps(obj, separators=(",", ":")).encode()
-        self.send_response(code)
-        self.send_header("Content-Type", "application/json")
-        self.send_header("Content-Length", str(len(b)))
-        self.end_headers()
-        self.wfile.write(b)
+        try:
+            self.send_response(code)
+            self.send_header("Content-Type", "application/json")
+            self.send_header("Content-Length", str(len(b)))
+            self.end_headers()
+            self.wfile.write(b)
+        except CLIENT_GONE:
+            # the caller stopped waiting (a search typed on while a model loaded): nobody to answer, not an error
+            self.close_connection = True
+            log.debug("%s: the caller hung up before the answer", self.path)
 
     def authorized(self):
         if not TOKEN:
@@ -798,6 +816,8 @@ class Handler(BaseHTTPRequestHandler):
             self.reply(503, {"error": str(e), "code": "unavailable"})
         except BadInput as e:
             self.reply(400, {"error": str(e)})
+        except CLIENT_GONE:
+            self.close_connection = True
         except Exception as e:  # noqa: BLE001
             log.exception("%s", u.path)
             self.reply(500, {"error": str(e)[:300]})
@@ -809,8 +829,7 @@ def main():
     unknown = [f for f in FEATURES if f not in FEATS]
     if unknown:
         log.warning("ML_FEATURES: unknown %s (known: embed, faces, ocr)", ",".join(unknown))
-    srv = ThreadingHTTPServer(("0.0.0.0", PORT), Handler)
-    srv.daemon_threads = True
+    srv = Server(("0.0.0.0", PORT), Handler)
     log.info("Pocket Photos ML %s on :%d, features %s, cache %s, device %s, models let go after %ss unused",
              VERSION, PORT, ",".join(FEATURES), CACHE, DEVICE, TTL or "never")
     for name in FEATURES:
