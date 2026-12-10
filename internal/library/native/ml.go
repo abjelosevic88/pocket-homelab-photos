@@ -41,7 +41,7 @@ type ML interface {
 	Health(ctx context.Context) (*mlclient.Health, error)
 	EmbedImage(ctx context.Context, jpeg []byte) ([]float32, string, error)
 	EmbedText(ctx context.Context, text, language string) ([]float32, string, error)
-	Faces(ctx context.Context, jpeg []byte, boxes []mlclient.Box) (*mlclient.FacesResult, error)
+	Faces(ctx context.Context, jpeg []byte, boxes []mlclient.Box, model ...string) (*mlclient.FacesResult, error)
 	OCR(ctx context.Context, jpeg []byte) (*mlclient.OCRResult, error)
 }
 
@@ -55,6 +55,7 @@ type MLSwitches struct {
 
 	SearchLanguage string  `json:"search_language,omitempty"` // english (default) | multilingual
 	SearchCutoff   float64 `json:"search_cutoff,omitempty"`   // smart search keeps photos scoring this much and up (smartFloor)
+	FaceModel      string  `json:"face_model,omitempty"`      // sface (default, 37 MB fast) | buffalo_l (182 MB high accuracy)
 	FaceMatch      float64 `json:"face_match,omitempty"`      // how alike a face is to a person's faces taken together (centroid) to go on them, and unknown faces to each other (faceMatch)
 	FaceMinGroup   int     `json:"face_min_group,omitempty"`  // alike unknown faces that make a new person (faceMinGroup)
 	DuplicateMatch float64 `json:"duplicate_match,omitempty"` // how alike two photos are to be duplicates (dupMatch)
@@ -85,6 +86,9 @@ func (w MLSwitches) Normalized() MLSwitches {
 	w.FaceMinGroup = min(10, max(2, w.FaceMinGroup))
 	if w.SearchLanguage != mlclient.AnyLanguage {
 		w.SearchLanguage = mlclient.English
+	}
+	if w.FaceModel != mlclient.FaceModelBuffaloL {
+		w.FaceModel = mlclient.FaceModelSFace
 	}
 	return w
 }
@@ -194,11 +198,25 @@ func (s *Service) mlReady(ctx context.Context, job string) (ML, string, bool) {
 	s.ml.mu.Lock()
 	c, sw := s.ml.client, s.ml.switches
 	s.ml.mu.Unlock()
-	if c == nil || sw == nil || !sw().on(job) {
+	if c == nil || sw == nil {
+		return nil, "", false
+	}
+	cur := sw().Normalized()
+	if !cur.on(job) {
 		return nil, "", false
 	}
 	h, _ := s.MLHealth(ctx, false)
-	model, ok := h.Ready(job)
+	feat := job
+	if job == jobFaces && cur.FaceModel == mlclient.FaceModelBuffaloL {
+		feat = mlclient.FacesBuffaloL
+	}
+	model, ok := h.Ready(feat)
+	if !ok && feat == mlclient.FacesBuffaloL && h != nil {
+		// Trigger on-demand download if the add-on supports faces_buffalo_l and it is still "off".
+		if st, has := h.Features[mlclient.FacesBuffaloL]; has && st.State == "off" {
+			go s.WarmFaceModel(context.Background())
+		}
+	}
 	return c, model, ok
 }
 
@@ -255,8 +273,8 @@ func (s *Service) CatchUpML(ctx context.Context, retryFailed bool) int {
 		}
 		order := ""
 		if job == jobFaces {
-			// photos with faces moved in first: they make each person's reference
-			order = ` ORDER BY EXISTS (SELECT 1 FROM native_faces f WHERE f.asset_id=a.id AND f.person_id IS NOT NULL AND f.embedding IS NULL) DESC, a.sort_at DESC`
+			// photos with faces moved in (or read by an earlier model) first: they make each person's reference
+			order = ` ORDER BY EXISTS (SELECT 1 FROM native_faces f WHERE f.asset_id=a.id AND f.person_id IS NOT NULL AND (f.embedding IS NULL OR f.model<>'` + strings.ReplaceAll(model, "'", "''") + `')) DESC, a.sort_at DESC`
 		} else {
 			order = ` ORDER BY a.sort_at DESC`
 		}
@@ -878,4 +896,20 @@ func (s *Service) WarmLanguage(ctx context.Context) {
 		return
 	}
 	_, _, _ = c.EmbedText(ctx, "a photo", sw.SearchLanguage)
+}
+
+// WarmFaceModel asks the add-on to fetch and load the high-accuracy face model
+// (buffalo_l) when selected, so background face jobs can start as soon as it is ready.
+func (s *Service) WarmFaceModel(ctx context.Context) {
+	sw := s.MLSwitchesNow()
+	if !sw.Faces || sw.FaceModel != mlclient.FaceModelBuffaloL {
+		return
+	}
+	s.ml.mu.Lock()
+	c := s.ml.client
+	s.ml.mu.Unlock()
+	if c == nil {
+		return
+	}
+	_, _ = c.Faces(ctx, nil, nil, mlclient.FaceModelBuffaloL)
 }

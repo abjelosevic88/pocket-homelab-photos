@@ -23,10 +23,11 @@ import (
 const moveUsage = `pocket-photos move: move the library to another driver (docs/moving.md)
 
   move status                         the move under way, or the last one
-  move plan  -to DRIVER [-immich-url URL]
+  move plan  -to DRIVER [-immich-url URL] [-dir DIR]
                                       what a move takes: disk, time, what carries over, what blocks it
-  move start -to DRIVER [-immich-url URL]
-                                      start copying (the library stays in use); refuses when disk is short
+  move start -to DRIVER [-immich-url URL] [-dir DIR]
+                                      start copying (the library stays in use); refuses when disk is short;
+                                      -dir: the Pocket library's folder (one of plan's places, e.g. /disks/storage/pocket-library)
   move run                            copy again: only what changed since the last run
   move report                         every person's counts and exceptions
   move accept                         accept the exceptions as they are now
@@ -56,6 +57,7 @@ func runMove(args []string) {
 	fs := flag.NewFlagSet("move "+cmd, flag.ExitOnError)
 	to := fs.String("to", "", "native, immich-bundled or immich-external")
 	url := fs.String("immich-url", "", "the Immich address (immich-external)")
+	dir := fs.String("dir", "", "to the Pocket library: its folder (one of the places plan lists)")
 	bring := fs.Bool("bring", false, "bring the late photos over")
 	wait := fs.Bool("wait", true, "wait for a copy or a switch to finish, showing what it does")
 	_ = fs.Parse(rest)
@@ -64,6 +66,9 @@ func runMove(args []string) {
 	body := map[string]any{"to": *to}
 	if *url != "" {
 		body["immich_url"] = *url
+	}
+	if *dir != "" {
+		body["library_dir"] = *dir
 	}
 	switch cmd {
 	case "status":

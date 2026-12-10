@@ -102,7 +102,8 @@ type Service struct {
 	personViews viewCache    // the same for a person's photos (they change with faces too)
 	partners    partnerCache // household partner shares shown in timeline (partners.go)
 	faces       faceCache    // each person's faces with vectors, for matching new ones (faces.go)
-	dupScan     atomic.Bool // a duplicates scan is running (duplicates.go)
+	dupScan     atomic.Bool  // a duplicates scan is running (duplicates.go)
+	extScans    sync.Map     // external library IDs currently being scanned (external.go)
 }
 
 // Open prepares LIBRARY_DIR and the catalog. It starts nothing: Start runs the jobs.
@@ -211,7 +212,12 @@ type User struct {
 // For is a person's library.
 func (s *Service) For(u User) *Lib { return &Lib{s: s, u: u} }
 
-func (s *Service) abs(rel string) string { return filepath.Join(s.dir, filepath.FromSlash(rel)) }
+func (s *Service) abs(rel string) string {
+	if filepath.IsAbs(rel) {
+		return rel // read-in-place external library file
+	}
+	return filepath.Join(s.dir, filepath.FromSlash(rel))
+}
 
 func (s *Service) stamp() string { return s.now().UTC().Format(time.RFC3339Nano) }
 

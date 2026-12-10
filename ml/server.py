@@ -9,7 +9,7 @@ Endpoints (all JSON out):
                           "device", "error"}}}
   POST /embed             a picture (image/* body) or {"text": "...", "language": "english" | "multilingual"}
                           (application/json) -> {"model", "text_model", "embedding": [512 floats, unit length]}
-  POST /faces[?boxes=x1,y1,x2,y2;...]
+  POST /faces[?model=sface|buffalo_l&boxes=x1,y1,x2,y2;...]
                           a picture; boxes are faces already known (fractions of the picture)
                           -> {"model", "given": [{"box", "embedding", "aligned"}...] in the same order,
                               "found": [{"box", "score", "embedding"}...] every face it sees}
@@ -56,12 +56,13 @@ from urllib.parse import parse_qs, urlparse
 import numpy as np
 from PIL import Image, ImageOps
 
-VERSION = "0.3.0"
+VERSION = "0.4.0"
 CACHE = os.environ.get("ML_CACHE", "/cache")
 PORT = int(os.environ.get("ML_PORT", "3003"))
 THREADS = int(os.environ.get("ML_THREADS", "0") or 0)  # onnxruntime threads per model (0: its own choice)
 TOKEN = os.environ.get("ML_TOKEN", "")
 FEATURES = [f.strip() for f in os.environ.get("ML_FEATURES", "embed,faces,ocr").split(",") if f.strip()]
+FACE_MODEL = os.environ.get("ML_FACE_MODEL", "sface").strip().lower() or "sface"
 TTL = float(os.environ.get("ML_MODEL_TTL", "300") or 0)  # seconds unused before a model is let go (0: never)
 DEVICE = os.environ.get("ML_DEVICE", "auto").strip().lower() or "auto"
 MAX_BODY = 64 << 20
@@ -73,6 +74,8 @@ HF = "https://huggingface.co"
 CLIP_REV = "6b7c523703ae26e39be4b03774966f8571c7f523"
 YUNET_REV = "3cc26e7f1014a5ee5d74a42acee58bafc9d0a310"
 SFACE_REV = "3d7082438a6e4551e840c9b2bb60b71e8da4b524"
+BUFFALO_L_REV = "d09715916a0778919a770c343533641e250b8699"
+BUFFALO_L = f"{HF}/immich-app/buffalo_l/resolve/{BUFFALO_L_REV}"
 MCLIP_REV = "58edf8cada9e398793dca955574a48cbb7f18be2"
 MCLIP = f"{HF}/sentence-transformers/clip-ViT-B-32-multilingual-v1/resolve/{MCLIP_REV}"
 
@@ -97,6 +100,16 @@ MODELS = {
                            "8f2383e4dd3cfbb4553ea8718107fc0423210dc964f9f4280604804ed2552fa4"),
             "sface.onnx": (f"{HF}/opencv/face_recognition_sface/resolve/{SFACE_REV}/face_recognition_sface_2021dec.onnx",
                            "0ba9fbfa01b5270c96627c4ef784da859931e02f04419c829e83484087c34e79"),
+        },
+    },
+    # Immich's default high-accuracy face pipeline (SCRFD-10G + ArcFace w600k_r50, 512-dim), fetched on demand
+    "faces_buffalo_l": {
+        "model": "buffalo_l",
+        "files": {
+            "det_10g.onnx": (f"{BUFFALO_L}/detection/model.onnx",
+                             "5838f7fe053675b1c7a08b633df49e7af5495cee0493c7dcf6697200b85b5b91"),
+            "w600k_r50.onnx": (f"{BUFFALO_L}/recognition/model.onnx",
+                               "4c06341c33c2ca1f86781dab0e829f88ad5b64be9fba56e56bc9ebdefc619e43"),
         },
     },
     "ocr": {"model": "rapidocr-ppocrv3", "files": {}},  # the models come inside the rapidocr package
@@ -473,6 +486,73 @@ class Faces:
         return given, found
 
 
+_SCRFD_ANCHORS = {
+    s: np.repeat(np.stack(np.meshgrid(np.arange(_YUNET_SIZE // s, dtype=np.float32),
+                                      np.arange(_YUNET_SIZE // s, dtype=np.float32)), axis=-1).reshape(-1, 2) * s, 2, axis=0)
+    for s in (8, 16, 32)
+}
+
+
+class BuffaloFaces(Faces):
+    """High-accuracy face model (Immich's buffalo_l: SCRFD-10G + ArcFace w600k_r50, 512-dim)."""
+    MIN_SCORE = 0.65
+    DET_THRESH = 0.5
+    NMS_THRESH = 0.4
+
+    def __init__(self, files):
+        import cv2
+        self.cv2 = cv2
+        gpu = use_gpu()
+        self.det, det_dev = session(files["det_10g.onnx"], gpu)
+        self.rec, rec_dev = session(files["w600k_r50.onnx"], gpu)
+        self.device = "gpu" if (det_dev == "gpu" or rec_dev == "gpu") else "cpu"
+        self.det_in = self.det.get_inputs()[0].name
+        self.rec_in = self.rec.get_inputs()[0].name
+
+    def detect(self, bgr):
+        h, w = bgr.shape[:2]
+        if h < 1 or w < 1:
+            return np.zeros((0, 15), dtype=np.float32)
+        s = _YUNET_SIZE / max(w, h)
+        nw, nh = max(1, round(w * s)), max(1, round(h * s))
+        interp = self.cv2.INTER_AREA if s < 1.0 else self.cv2.INTER_LINEAR
+        canvas = np.zeros((_YUNET_SIZE, _YUNET_SIZE, 3), dtype=np.uint8)
+        canvas[:nh, :nw] = self.cv2.resize(bgr, (nw, nh), interpolation=interp)
+        inp = ((canvas[:, :, ::-1].astype(np.float32) - 127.5) / 128.0).transpose(2, 0, 1)[None]
+        outs = self.det.run(None, {self.det_in: inp})
+        parts = []
+        for idx, stride in enumerate((8, 16, 32)):
+            sc = outs[idx].reshape(-1)
+            keep = np.where(sc >= self.DET_THRESH)[0]
+            if len(keep) == 0:
+                continue
+            ctrs = _SCRFD_ANCHORS[stride][keep]
+            bb = outs[idx + 3][keep] * stride
+            kp = outs[idx + 6][keep] * stride
+            x1 = ctrs[:, 0] - bb[:, 0]
+            y1 = ctrs[:, 1] - bb[:, 1]
+            x2 = ctrs[:, 0] + bb[:, 2]
+            y2 = ctrs[:, 1] + bb[:, 3]
+            lm = np.empty((len(keep), 10), dtype=np.float32)
+            for k in range(5):
+                lm[:, 2 * k] = ctrs[:, 0] + kp[:, 2 * k]
+                lm[:, 2 * k + 1] = ctrs[:, 1] + kp[:, 2 * k + 1]
+            parts.append(np.column_stack([x1, y1, x2 - x1, y2 - y1, lm, sc[keep]]).astype(np.float32))
+        if not parts:
+            return np.zeros((0, 15), dtype=np.float32)
+        rows = np.concatenate(parts, axis=0)
+        idxs = self.cv2.dnn.NMSBoxes(rows[:, :4].tolist(), rows[:, 14].tolist(), self.DET_THRESH, self.NMS_THRESH, top_k=5000)
+        if len(idxs) == 0:
+            return np.zeros((0, 15), dtype=np.float32)
+        rows = rows[np.asarray(idxs).reshape(-1)]
+        rows[:, :14] /= s
+        return rows
+
+    def _feature(self, face_bgr):
+        inp = ((face_bgr[:, :, ::-1].astype(np.float32) - 127.5) / 127.5).transpose(2, 0, 1)[None]
+        return unit(self.rec.run(None, {self.rec_in: inp})[0])
+
+
 def clamp(v):
     return float(min(1.0, max(0.0, v)))
 
@@ -591,9 +671,12 @@ class Feature:
         return d
 
 
-FEATS = {"embed": Feature("embed", Clip), "faces": Feature("faces", Faces), "ocr": Feature("ocr", OCR),
+FEATS = {"embed": Feature("embed", Clip), "faces": Feature("faces", Faces),
+         "faces_buffalo_l": Feature("faces_buffalo_l", BuffaloFaces, on_demand="faces" in FEATURES),
+         "ocr": Feature("ocr", OCR),
          "multilingual": Feature("multilingual", MultiText, on_demand="embed" in FEATURES)}
 LANGUAGES = {"": "embed", "english": "embed", "multilingual": "multilingual"}
+FACE_MODELS = {"": "faces_buffalo_l" if FACE_MODEL == "buffalo_l" else "faces", "sface": "faces", "buffalo_l": "faces_buffalo_l"}
 
 
 def janitor():
@@ -684,12 +767,23 @@ class Handler(BaseHTTPRequestHandler):
                         v = clip.image(im)
                     self.reply(200, {"model": MODELS["embed"]["model"], "embedding": v.round(6).tolist()})
             elif u.path == "/faces":
-                f = FEATS["faces"]
-                boxes = parse_boxes(parse_qs(u.query).get("boxes", [""])[0])
+                qs = parse_qs(u.query)
+                mkey = (qs.get("model", [""])[0] or "").strip().lower()
+                if mkey not in FACE_MODELS:
+                    raise BadInput("model: sface or buffalo_l")
+                fname = FACE_MODELS[mkey]
+                f = FEATS[fname]
+                if not body:
+                    # warm-up request: triggers on-demand download/load without needing a picture
+                    with f.use():
+                        pass
+                    self.reply(200, {"model": MODELS[fname]["model"], "ready": True})
+                    return
+                boxes = parse_boxes(qs.get("boxes", [""])[0])
                 im = picture(body)
                 with f.use() as faces, f.lock:
                     given, found = faces.run(im, boxes)
-                self.reply(200, {"model": MODELS["faces"]["model"], "width": im.size[0], "height": im.size[1], "given": given, "found": found})
+                self.reply(200, {"model": MODELS[fname]["model"], "width": im.size[0], "height": im.size[1], "given": given, "found": found})
             elif u.path == "/ocr":
                 f = FEATS["ocr"]
                 im = picture(body)

@@ -89,6 +89,13 @@ func (s *Service) upkeep(ctx context.Context) {
 		}
 		if time.Since(last) > time.Hour && !s.quiet.Load() {
 			last = time.Now()
+			if libs, err := s.ExternalLibs(ctx, 0); err == nil {
+				for _, ext := range libs {
+					if _, err := s.ScanExternal(ctx, ext.ID); err != nil {
+						s.log.Warn("library: external scan", "id", ext.ID, "path", ext.Path, "error", err)
+					}
+				}
+			}
 			s.CatchUp(ctx, false)
 			if n, err := s.EmptyTrash(ctx); err != nil {
 				s.log.Warn("library: empty the trash", "error", err)
@@ -174,6 +181,11 @@ func (s *Service) runOne(ctx context.Context, kind string) (bool, error) {
 		return false, ctx.Err()
 	}
 	bg := context.WithoutCancel(ctx)
+	if errors.Is(jerr, mlclient.ErrLoading) {
+		// an on-demand model (e.g. buffalo_l) is still downloading/loading: wait without counting a try
+		_, err = s.w.ExecContext(bg, `UPDATE native_jobs SET state='queued', attempts=attempts-1, updated_at=? WHERE id=?`, s.stamp(), id)
+		return false, err
+	}
 	if errors.Is(jerr, mlclient.ErrUnavailable) {
 		// the ML add-on went away: the job waits for it, not counted as a try
 		s.markMLDown(jerr)

@@ -83,9 +83,23 @@ export interface MLSettings {
   duplicates: boolean
   search_language: 'english' | 'multilingual'
   search_cutoff: number
+  face_model: 'sface' | 'buffalo_l'
   face_match: number
   face_min_group: number
   duplicate_match: number
+}
+
+export interface ExternalLib {
+  id: number
+  owner_id: number
+  owner_email?: string
+  name: string
+  path: string
+  last_scan_at?: string
+  last_error?: string
+  asset_count: number
+  created_at: string
+  scanning?: boolean
 }
 
 export interface MLStatus {
@@ -97,7 +111,7 @@ export interface MLStatus {
   version?: string
   switches: MLSettings
   defaults: MLSettings
-  addon?: Partial<Record<'embed' | 'faces' | 'ocr' | 'multilingual', { state: string; model: string; loaded?: boolean; device?: string; error?: string }>>
+  addon?: Partial<Record<'embed' | 'faces' | 'faces_buffalo_l' | 'ocr' | 'multilingual', { state: string; model: string; loaded?: boolean; device?: string; error?: string }>>
   features?: Partial<Record<'smart_search' | 'faces' | 'ocr', Feature>>
   progress?: { photos: number; done: Record<string, number>; queued: Record<string, number>; failed: Record<string, number>; people: number; faces: number; duplicates: number }
 }

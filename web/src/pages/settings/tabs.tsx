@@ -2,7 +2,7 @@ import React, { useEffect, useState } from 'react'
 import { Link, useNavigate, useSearchParams } from 'react-router-dom'
 import { api, clouds as cloudApi, V1 } from '../../lib/api'
 import { useApp } from '../../lib/app-context'
-import type { CloudAccount, Inbox, LibraryStatus, MLSettings, MLStatus, User } from '../../lib/types'
+import type { CloudAccount, ExternalLib, Inbox, LibraryStatus, MLSettings, MLStatus, User } from '../../lib/types'
 import { cloudCounts, cloudKind, cloudStatus } from '../../lib/clouds'
 import { AddCloud } from '../../components/AddCloud'
 import { SOURCES } from '../../lib/nav'
@@ -76,7 +76,7 @@ export function LibraryTab() {
   const c = connection
   const quota = c?.user?.quota_bytes || 0
   const admin = user?.role === 'admin'
-  if (c?.driver === 'native') return <div className="stack loose"><PocketLibrary /><MLAddon admin={admin} /><PhoneBackup />{admin && <LibraryMove />}</div>
+  if (c?.driver === 'native') return <div className="stack loose"><PocketLibrary /><ExternalLibraries admin={admin} /><MLAddon admin={admin} /><PhoneBackup />{admin && <LibraryMove />}</div>
   return (
     <div className="stack loose">
       <Section title="Immich" sub="Originals, albums, faces, search and sharing all live in your Immich account. Photos never keeps copies."
@@ -210,7 +210,9 @@ function MLAddon({ admin }: { admin: boolean }) {
   const failed = p ? Object.values(p.failed).reduce((a, b) => a + b, 0) : 0
   const dot: 'ok' | 'warn' | 'off' | 'error' = !st.configured ? 'off' : !st.answering ? 'error' : failed ? 'warn' : 'ok'
   const multi = st.addon?.multilingual
+  const buffalo = st.addon?.faces_buffalo_l
   const device = st.addon?.embed?.device
+  const faceDev = (sw.face_model === 'buffalo_l' ? buffalo?.device : st.addon?.faces?.device) || device
   const can = admin && st.configured && !busy
   return (
     <Section title="Smart search, faces and text" sub="The ML add-on reads your photos on this server, nothing leaves it. Each part can be switched on by itself; without it, search finds photos by name, place, album and people."
@@ -244,6 +246,10 @@ function MLAddon({ admin }: { admin: boolean }) {
           <SettingRow title="Smart search results" help={`How sure a photo has to be to show up. “More results” finds more, with more photos that don't fit; “Only clear matches” shows fewer. Now ${sw.search_cutoff.toFixed(3)} (default ${st.defaults.search_cutoff.toFixed(3)}).`} stack>
             <Segmented size="sm" label="Smart search results" value={nearest(CUTOFFS, sw.search_cutoff)} options={CUTOFFS.map(o => ({ ...o, disabled: !can }))} onChange={v => save({ search_cutoff: v }, 'Saved: the next search uses it')} />
           </SettingRow>
+          <SettingRow title="Face model" help={<>“Fast &amp; light” (YuNet + SFace, 37 MB) is ultra-fast and light. “High accuracy” (buffalo_l, 182 MB — Immich's default) is stronger on hard angles and aging. Switching re-reads faces in the background while keeping your named people.{sw.face_model === 'buffalo_l' && buffalo && buffalo.state !== 'ready' && <><br /><span className="muted">{buffalo.state === 'loading' ? 'Fetching buffalo_l (about 182 MB)…' : buffalo.state === 'failed' ? `buffalo_l couldn't load: ${buffalo.error || ''}` : 'buffalo_l will download automatically when ready.'}</span></>}</>} stack>
+            <Segmented size="sm" label="Face model" value={sw.face_model || 'sface'} onChange={v => save({ face_model: v }, v === 'buffalo_l' ? 'Switched to buffalo_l: re-reading faces in the background' : 'Switched to YuNet + SFace')}
+              options={[{ value: 'sface' as const, label: 'Fast & light (SFace)', disabled: !can || !sw.faces }, { value: 'buffalo_l' as const, label: 'High accuracy (buffalo_l)', disabled: !can || !sw.faces }]} />
+          </SettingRow>
           <SettingRow title="Recognising faces" help={`How alike a new face has to be to someone's faces, taken together, to go on them (and unknown faces to each other to make a new person). Stricter puts fewer faces on the wrong person and leaves more on nobody. Now ${sw.face_match.toFixed(2)} (default ${st.defaults.face_match.toFixed(2)}). Faces from now on use it; “Group again” applies it to the faces on nobody.`} stack>
             <div className="row wrap">
               <Segmented size="sm" label="Recognising faces" value={nearest(FACE_MATCH, sw.face_match)} options={FACE_MATCH.map(o => ({ ...o, disabled: !can }))} onChange={v => save({ face_match: v }, 'Saved')} />
@@ -255,8 +261,73 @@ function MLAddon({ admin }: { admin: boolean }) {
           <SettingRow title="Duplicates" help={`How alike two photos have to be. “Identical” only finds the same picture saved twice; “Very alike” also finds shots taken a second apart. Changing it checks the library again (groups you kept come back). Now ${sw.duplicate_match.toFixed(3)} (default ${st.defaults.duplicate_match.toFixed(3)}).`} stack>
             <Segmented size="sm" label="Duplicates" value={nearest(DUP_MATCH, sw.duplicate_match)} options={DUP_MATCH.map(o => ({ ...o, disabled: !can || !sw.duplicates }))} onChange={v => save({ duplicate_match: v }, 'Saved: the library is checked again')} />
           </SettingRow>
-          {st.answering && <p className="muted small">The add-on{st.version ? ` ${st.version}` : ''} runs smart search on the {device === 'gpu' ? 'GPU' : 'CPU'}, and lets a model go after a few minutes unused to give its memory back.</p>}
+          {st.answering && <p className="muted small">The add-on{st.version ? ` ${st.version}` : ''} runs smart search on the {device === 'gpu' ? 'GPU' : 'CPU'} and faces on the {faceDev === 'gpu' ? 'GPU' : 'CPU'}, and lets a model go after a few minutes unused to give its memory back.</p>}
         </>}
+      </div>
+    </Section>
+  )
+}
+
+/** Read-in-place external libraries: index mounted folders without copying originals. */
+function ExternalLibraries({ admin }: { admin: boolean }) {
+  const { toast } = useToast()
+  const [items, setItems] = useState<ExternalLib[] | null>(null)
+  const [name, setName] = useState('')
+  const [dir, setDir] = useState('')
+  const [busy, setBusy] = useState(false)
+  const load = () => api.get<{ items: ExternalLib[] }>(`${V1}/library/external`).then(v => setItems(v.items || [])).catch(() => {})
+  useEffect(() => {
+    load()
+    const t = window.setInterval(load, 10000)
+    return () => window.clearInterval(t)
+  }, [])
+  if (!items) return null
+  if (!admin && !items.length) return null
+  const add = async (e: React.FormEvent) => {
+    e.preventDefault()
+    if (!dir.trim()) return
+    setBusy(true)
+    try {
+      await api.post<ExternalLib>(`${V1}/library/external`, { name: name.trim(), path: dir.trim() })
+      setName(''); setDir(''); load(); toast('Folder added — scanning in the background')
+    } catch (ex) { toast(errMsg(ex), 'err') } finally { setBusy(false) }
+  }
+  const scan = async (id: number) => {
+    setBusy(true)
+    try { await api.post(`${V1}/library/external/${id}/scan`, {}); load(); toast('Scan started') } catch (ex) { toast(errMsg(ex), 'err') } finally { setBusy(false) }
+  }
+  const remove = async (lib: ExternalLib) => {
+    setBusy(true)
+    try { await api.del(`${V1}/library/external/${lib.id}`); load(); toast('Removed from catalog (files on disk untouched)') } catch (ex) { toast(errMsg(ex), 'err') } finally { setBusy(false) }
+  }
+  return (
+    <Section title="External libraries (read-in-place)" sub="Index existing folders mounted in the container without copying originals. Files inside external folders are never modified or deleted by Pocket Photos.">
+      <div className="stack">
+        {items.map(lib => (
+          <div className="row wrap" key={lib.id} style={{ justifyContent: 'space-between', padding: '6px 0', borderBottom: '1px solid var(--border)' }}>
+            <div className="grow">
+              <div><b>{lib.name}</b> <code className="xsmall">{lib.path}</code></div>
+              <div className="muted xsmall">
+                {plural(lib.asset_count, 'item')}
+                {lib.scanning ? ' · Scanning…' : lib.last_scan_at ? ` · Last scanned ${new Date(lib.last_scan_at).toLocaleString()}` : ' · Not scanned yet'}
+                {lib.owner_email ? ` · ${lib.owner_email}` : ''}
+                {lib.last_error ? <span className="danger-text"> · {lib.last_error}</span> : null}
+              </div>
+            </div>
+            <div className="row">
+              <button type="button" className="btn sm" disabled={busy || lib.scanning} onClick={() => scan(lib.id)}><Icon name="refresh" size={14} />Scan</button>
+              {admin && <button type="button" className="btn ghost sm" disabled={busy || lib.scanning} onClick={() => remove(lib)}>Remove</button>}
+            </div>
+          </div>
+        ))}
+        {!items.length && <p className="muted small" style={{ margin: 0 }}>No external folders mounted yet.</p>}
+        {admin && (
+          <form className="two-col" onSubmit={add} style={{ alignItems: 'end' }}>
+            <Field label="Folder name"><input value={name} onChange={e => setName(e.target.value)} placeholder="NAS archive" /></Field>
+            <Field label="Container path"><input value={dir} onChange={e => setDir(e.target.value)} placeholder="/disks/nas-photos" required /></Field>
+            <div><button type="submit" className="btn sm primary" disabled={busy || !dir.trim()}><Icon name="plus" size={14} />Add folder</button></div>
+          </form>
+        )}
       </div>
     </Section>
   )

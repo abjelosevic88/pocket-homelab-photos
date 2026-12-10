@@ -28,7 +28,7 @@ away, and the work it does waits for it.
 | Part | Model | Licence | Size |
 |---|---|---|---|
 | Smart search (`/embed`) | CLIP ViT-B/32 (OpenAI), the ONNX export by Xenova | MIT | 600 MB, 512 numbers per photo |
-| Faces (`/faces`) | YuNet (finds faces) and SFace (tells them apart), OpenCV model zoo | MIT, Apache-2.0 | 37 MB, 128 numbers per face |
+| Faces (`/faces`) | Selectable in Settings: **Fast & light** — YuNet + SFace (MIT, Apache-2.0; 37 MB, 128-dim) or **High accuracy** — `buffalo_l` SCRFD-10G + ArcFace `w600k_r50` (182 MB, 512-dim, Immich's default, fetched on demand). Both run on Intel GPU via OpenVINO. |
 | Text in photos (`/ocr`) | PP-OCRv3 through RapidOCR (Latin letters without č/ć/š/ž/đ come out without the marks) | Apache-2.0 | in the image |
 | Searching in other languages (`/embed`, `"language": "multilingual"`) | clip-ViT-B-32-multilingual-v1 (sentence-transformers): a multilingual DistilBERT made to land where CLIP's English words land | Apache-2.0 | 540 MB, fetched at the first search in it |
 

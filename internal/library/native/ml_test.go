@@ -93,7 +93,7 @@ func (f *fakeML) EmbedText(_ context.Context, text, lang string) ([]float32, str
 	return f.texts[text], "clip-test", nil
 }
 
-func (f *fakeML) Faces(_ context.Context, img []byte, boxes []mlclient.Box) (*mlclient.FacesResult, error) {
+func (f *fakeML) Faces(_ context.Context, img []byte, boxes []mlclient.Box, _ ...string) (*mlclient.FacesResult, error) {
 	if err := f.gate("faces"); err != nil {
 		return nil, err
 	}

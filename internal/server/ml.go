@@ -106,6 +106,7 @@ func (s *Server) handleMLSwitches(w http.ResponseWriter, r *http.Request) {
 		Duplicates     *bool    `json:"duplicates"`
 		SearchLanguage *string  `json:"search_language"`
 		SearchCutoff   *float64 `json:"search_cutoff"`
+		FaceModel      *string  `json:"face_model"`
 		FaceMatch      *float64 `json:"face_match"`
 		FaceMinGroup   *int     `json:"face_min_group"`
 		DuplicateMatch *float64 `json:"duplicate_match"`
@@ -133,6 +134,9 @@ func (s *Server) handleMLSwitches(w http.ResponseWriter, r *http.Request) {
 	if in.SearchCutoff != nil {
 		sw.SearchCutoff = *in.SearchCutoff
 	}
+	if in.FaceModel != nil {
+		sw.FaceModel = *in.FaceModel
+	}
 	if in.FaceMatch != nil {
 		sw.FaceMatch = *in.FaceMatch
 	}
@@ -149,12 +153,13 @@ func (s *Server) handleMLSwitches(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	s.log.Info("ML add-on: features", "smart_search", sw.SmartSearch, "faces", sw.Faces, "ocr", sw.OCR, "duplicates", sw.Duplicates,
-		"language", sw.SearchLanguage, "cutoff", sw.SearchCutoff, "face_match", sw.FaceMatch, "face_min_group", sw.FaceMinGroup, "duplicate_match", sw.DuplicateMatch)
+		"language", sw.SearchLanguage, "cutoff", sw.SearchCutoff, "face_model", sw.FaceModel, "face_match", sw.FaceMatch, "face_min_group", sw.FaceMinGroup, "duplicate_match", sw.DuplicateMatch)
 	if s.native != nil {
 		// a feature switched on late: every photo it hasn't read is queued
 		s.native.CatchUpML(r.Context(), false)
-		// the other languages' model is fetched now, not at the first search
+		// on-demand models are fetched now, not at the first request
 		go s.native.WarmLanguage(context.WithoutCancel(r.Context()))
+		go s.native.WarmFaceModel(context.WithoutCancel(r.Context()))
 	}
 	writeJSON(w, 200, s.mlStatus(r))
 }

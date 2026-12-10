@@ -139,7 +139,10 @@ func (s *Service) purge(ctx context.Context, ids []string) (int, error) {
 			if err != nil {
 				return err
 			}
-			files = append(files, p, thumbPath(owner, id, "thumbnail"), thumbPath(owner, id, "preview"), thumbPath(owner, id, "fullsize"))
+			if !filepath.IsAbs(p) { // never delete read-in-place external library originals
+				files = append(files, p)
+			}
+			files = append(files, thumbPath(owner, id, "thumbnail"), thumbPath(owner, id, "preview"), thumbPath(owner, id, "fullsize"))
 			files = append(files, editedPaths(owner, id)...)
 			files = append(files, sharedVideoPath(owner, id))
 			if enc != "" {
@@ -202,6 +205,9 @@ func sidecarPaths(ctx context.Context, c *sql.Conn, id string) ([]string, error)
 }
 
 func (s *Service) remove(rel string) {
+	if filepath.IsAbs(rel) {
+		return // safety guard: never delete files outside LIBRARY_DIR
+	}
 	if err := os.Remove(s.abs(rel)); err != nil && !errors.Is(err, os.ErrNotExist) {
 		s.log.Warn("library: remove a file", "path", rel, "error", err)
 	}
@@ -285,15 +291,21 @@ type ManifestEntry struct {
 	Sidecar bool `json:"sidecar,omitempty"`
 }
 
-// Manifest lists the originals a catalog (a snapshot file) refers to, and the sidecars kept with them.
+// Manifest lists the managed originals a catalog (a snapshot file) refers to, and the sidecars kept with them.
+// External read-in-place originals live outside LIBRARY_DIR and are backed up on their own.
 func Manifest(ctx context.Context, db *sql.DB) ([]ManifestEntry, error) {
-	q := `SELECT id, owner_id, path, size, checksum, 0 FROM native_assets ORDER BY path`
+	extFilter := ""
+	var hasExt int
+	if err := db.QueryRowContext(ctx, `SELECT COUNT(1) FROM pragma_table_info('native_assets') WHERE name='external_id'`).Scan(&hasExt); err == nil && hasExt > 0 {
+		extFilter = ` WHERE external_id IS NULL`
+	}
+	q := `SELECT id, owner_id, path, size, checksum, 0 FROM native_assets` + extFilter + ` ORDER BY path`
 	var n int
 	if err := db.QueryRowContext(ctx, `SELECT COUNT(1) FROM sqlite_master WHERE type='table' AND name='native_sidecars'`).Scan(&n); err != nil {
 		return nil, err
 	}
 	if n > 0 { // a catalog from before sidecars were kept has none
-		q = `SELECT id, owner_id, path, size, checksum, 0 FROM native_assets
+		q = `SELECT id, owner_id, path, size, checksum, 0 FROM native_assets` + extFilter + `
 			UNION ALL SELECT asset_id, owner_id, path, size, checksum, 1 FROM native_sidecars ORDER BY 3`
 	}
 	rows, err := db.QueryContext(ctx, q)

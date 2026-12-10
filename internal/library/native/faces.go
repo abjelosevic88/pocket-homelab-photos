@@ -187,7 +187,7 @@ func (s *Service) doFaces(ctx context.Context, c ML, a *row, img []byte) error {
 			askFor = append(askFor, i)
 		}
 	}
-	res, err := c.Faces(ctx, img, ask)
+	res, err := c.Faces(ctx, img, ask, s.MLSwitchesNow().FaceModel)
 	if err != nil {
 		return err
 	}

@@ -20,10 +20,17 @@ import (
 
 // The add-on's features (each loaded, and switched on, on its own).
 const (
-	Embed        = "embed" // smart search
-	Faces        = "faces"
-	OCR          = "ocr"
-	Multilingual = "multilingual" // words in other languages for smart search (loaded when first asked for)
+	Embed         = "embed" // smart search
+	Faces         = "faces"
+	FacesBuffaloL = "faces_buffalo_l" // high-accuracy face model (buffalo_l, loaded on demand)
+	OCR           = "ocr"
+	Multilingual  = "multilingual" // words in other languages for smart search (loaded when first asked for)
+)
+
+// Face recognition models.
+const (
+	FaceModelSFace    = "sface"     // YuNet + SFace (37 MB, fast)
+	FaceModelBuffaloL = "buffalo_l" // SCRFD-10G + ArcFace w600k_r50 (182 MB, high accuracy)
 )
 
 // Languages smart search reads words in.
@@ -200,16 +207,23 @@ func (c *Client) EmbedText(ctx context.Context, text, language string) ([]float3
 }
 
 // Faces reads the faces on a picture: the boxes given (faces already known)
-// and every face it finds.
-func (c *Client) Faces(ctx context.Context, jpeg []byte, boxes []Box) (*FacesResult, error) {
-	p := "/faces"
+// and every face it finds. Optional model selects "sface" or "buffalo_l".
+func (c *Client) Faces(ctx context.Context, jpeg []byte, boxes []Box, model ...string) (*FacesResult, error) {
+	q := url.Values{}
+	if len(model) > 0 && model[0] != "" {
+		q.Set("model", model[0])
+	}
 	if len(boxes) > 0 {
 		parts := make([]string, 0, len(boxes))
 		for _, b := range boxes {
 			f := func(v float64) string { return strconv.FormatFloat(max(0, min(1, v)), 'f', 5, 64) }
 			parts = append(parts, f(b[0])+","+f(b[1])+","+f(b[2])+","+f(b[3]))
 		}
-		p += "?boxes=" + url.QueryEscape(strings.Join(parts, ";"))
+		q.Set("boxes", strings.Join(parts, ";"))
+	}
+	p := "/faces"
+	if enc := q.Encode(); enc != "" {
+		p += "?" + enc
 	}
 	var r FacesResult
 	if err := c.do(ctx, http.MethodPost, p, "image/jpeg", jpeg, &r); err != nil {
