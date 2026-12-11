@@ -14,8 +14,8 @@ during the pilot.
 | Immich | keeps running untouched with the library as of the switch: the comparison (immich.bjelke.org) and the way back |
 | Phone backup | the Pocket Photos iPhone app (inbox) into the Pocket library. Immich's phone app stays off (it was not in use): what still reaches Immich is listed as a late arrival |
 | Way back | `pocket-photos move back` within 30 days carries everything added or changed since the switch into Immich |
-| Smart search and faces | the ML add-on (`ml` profile, OpenVINO on the iGPU) |
-| Backups | Pocket Backups, source of kind *Pocket Photos* (`backup-begin` / `backup-end` around the snapshot), plus Immich's as before |
+| Smart search and faces | the ML add-on (`pocket-photos-ml`, built from `ml/` with `VARIANT=openvino`, on the iGPU; `ML_URL` set on the app) |
+| Backups | Pocket Backups as before: the catalog (SQLite source, nightly) and Immich's database; the originals are on the NAS, in the weekly offline USB job (`media/photos`, which now holds `pocket-library`). To do: switch the catalog source to the *Pocket Photos* kind (catalog + manifest + key, with a hold) and exclude `pocket-library/derived` from the USB job |
 | Daily record | `~/pocket-photos/pilot/pilot-check.sh` (timer, 07:00): one JSON line in `pilot/log.jsonl` — version, health, memory of both stacks, photos on both sides, phone uploads in the last day, queued and failed jobs |
 
 Why one install switched rather than a second Pocket Photos beside the first: the iPhone app backs up to one
@@ -40,6 +40,19 @@ All of these, at the end of the pilot:
 **Go:** turn Immich off (stop its four containers; keep its database dump and folders until the keep period ends,
 then remove only Immich's own folders: `library`, `upload`, `thumbs`, `encoded-video`, `profile`, `backups` —
 not `pocket-library`). **No-go:** `pocket-photos move back`, write down why, and fix it before another pilot.
+
+## Started
+
+- 2026-12-10 04:20: ML add-on up; `move start -to native -dir /disks/immich/pocket-library`: 18,865 originals, 16,975
+  hard-linked and 1,890 copied, all SHA-1 checked, 55 min.
+- The first report said *counts don't match*: people 460 against 400, faces 6,384 against 4,784. The ML add-on had
+  already found faces in the new library while it was copied; the check treated more as a mismatch. Fixed in
+  0.27.1 (more faces or unnamed people is not a loss, fewer is; named people must match).
+- 05:16 top-up and full re-check: 18,866 originals, every count matched (people 462, faces 6,533 found by the
+  add-on; named people 4 = 4), the same 7 exceptions, accepted.
+- **05:45 switched to the Pocket library.** Keep period (move back) until 2027-01-09 04:45 UTC. Timeline and smart
+  search answered through the app right after; 22,774 jobs (thumbnails, videos, text) queued to catch up.
+- Check-ins: 2026-12-11 (day 1), 2026-12-24 (two-week review), 2027-01-06 (go/no-go, before the keep period ends).
 
 ## Before the pilot (2026-12-09)
 

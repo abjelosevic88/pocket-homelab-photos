@@ -1153,9 +1153,17 @@ func compare(a, b library.MoveCounts, skip map[string]bool) []string {
 	check("album_members", a.AlbumMembers, b.AlbumMembers)
 	check("stacks", a.Stacks, b.Stacks)
 	check("stack_photos", a.StackPhotos, b.StackPhotos)
-	check("people", a.People, b.People)
+	// a target that finds faces itself (the Pocket library with its ML add-on) may
+	// already have found more while the copy ran: only fewer is lost. Named people
+	// are carried, not found, so they must match.
+	atLeast := func(name string, x, y int) {
+		if y < x && !skip[name] {
+			out = append(out, fmt.Sprintf("%s: source %d, target %d", name, x, y))
+		}
+	}
+	atLeast("people", a.People, b.People)
 	check("named_people", a.NamedPeople, b.NamedPeople)
-	check("faces", a.Faces, b.Faces)
+	atLeast("faces", a.Faces, b.Faces)
 	return out
 }
 
