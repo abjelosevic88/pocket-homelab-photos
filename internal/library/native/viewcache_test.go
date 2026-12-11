@@ -91,8 +91,12 @@ func TestViewCacheFollowsEveryChange(t *testing.T) {
 		name string
 		sql  func() (string, []any)
 	}{
-		{"favourite", func() (string, []any) { return `UPDATE native_assets SET favorite=1-favorite WHERE id=?`, []any{pick()} }},
-		{"archive", func() (string, []any) { return `UPDATE native_assets SET archived=1-archived WHERE id=?`, []any{pick()} }},
+		{"favourite", func() (string, []any) {
+			return `UPDATE native_assets SET favorite=1-favorite WHERE id=?`, []any{pick()}
+		}},
+		{"archive", func() (string, []any) {
+			return `UPDATE native_assets SET archived=1-archived WHERE id=?`, []any{pick()}
+		}},
 		{"trash", func() (string, []any) {
 			return `UPDATE native_assets SET trashed_at=CASE WHEN trashed_at IS NULL THEN '2026-12-09' END WHERE id=?`, []any{pick()}
 		}},

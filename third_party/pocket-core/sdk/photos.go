@@ -141,26 +141,26 @@ type PhotoQuery struct {
 	Favorite *bool  `json:"favorite,omitempty"`
 	// Archived: nil is the library (not archived) unless an album, a person,
 	// a place or a text is asked for, which see both; true only the archive.
-	Archived     *bool  `json:"archived,omitempty"`
-	Trashed      bool   `json:"trashed,omitempty"`       // only recently deleted
-	Locked       bool   `json:"locked,omitempty"`        // only the person's locked folder (unlocked session required)
-	PartnerEmail string `json:"partner_email,omitempty"` // only one partner's shared library
-	AlbumID      string `json:"album_id,omitempty"`
-	PersonID  string   `json:"person_id,omitempty"`
-	PersonIDs []string `json:"person_ids,omitempty"` // photos containing all listed people
-	City      string   `json:"city,omitempty"`
-	State     string   `json:"state,omitempty"`
-	Country   string   `json:"country,omitempty"`
-	Make      string   `json:"make,omitempty"`
-	Model     string   `json:"model,omitempty"`
-	RatingMin int      `json:"rating_min,omitempty"`
-	From     string `json:"from,omitempty"`   // taken at or after, RFC 3339
-	Until    string `json:"until,omitempty"`  // taken at or before, RFC 3339
-	Before   string `json:"before,omitempty"` // taken before, RFC 3339 (a timeline jump)
-	Sort     string `json:"sort,omitempty"`   // "taken" (default) or "added"
-	Order    string `json:"order,omitempty"`  // "desc" (default), "asc" or "random" (Limit photos picked at random, no cursor)
-	Cursor   string `json:"cursor,omitempty"` // PhotoPage.Next of the page before
-	Limit    int    `json:"limit,omitempty"`  // 1–1000, default 100
+	Archived     *bool    `json:"archived,omitempty"`
+	Trashed      bool     `json:"trashed,omitempty"`       // only recently deleted
+	Locked       bool     `json:"locked,omitempty"`        // only the person's locked folder (unlocked session required)
+	PartnerEmail string   `json:"partner_email,omitempty"` // only one partner's shared library
+	AlbumID      string   `json:"album_id,omitempty"`
+	PersonID     string   `json:"person_id,omitempty"`
+	PersonIDs    []string `json:"person_ids,omitempty"` // photos containing all listed people
+	City         string   `json:"city,omitempty"`
+	State        string   `json:"state,omitempty"`
+	Country      string   `json:"country,omitempty"`
+	Make         string   `json:"make,omitempty"`
+	Model        string   `json:"model,omitempty"`
+	RatingMin    int      `json:"rating_min,omitempty"`
+	From         string   `json:"from,omitempty"`   // taken at or after, RFC 3339
+	Until        string   `json:"until,omitempty"`  // taken at or before, RFC 3339
+	Before       string   `json:"before,omitempty"` // taken before, RFC 3339 (a timeline jump)
+	Sort         string   `json:"sort,omitempty"`   // "taken" (default) or "added"
+	Order        string   `json:"order,omitempty"`  // "desc" (default), "asc" or "random" (Limit photos picked at random, no cursor)
+	Cursor       string   `json:"cursor,omitempty"` // PhotoPage.Next of the page before
+	Limit        int      `json:"limit,omitempty"`  // 1–1000, default 100
 	// Details asks for place, camera and people on every item (slower).
 	Details bool `json:"details,omitempty"`
 }
@@ -173,9 +173,9 @@ type PhotoPage struct {
 
 // PhotoPatch changes photos (PATCH a PhotoAssetPath, or PhotosAssetsPath with "ids").
 type PhotoPatch struct {
-	Favorite    *bool   `json:"favorite,omitempty"`
-	Archived    *bool   `json:"archived,omitempty"`
-	Description *string `json:"description,omitempty"`
+	Favorite      *bool    `json:"favorite,omitempty"`
+	Archived      *bool    `json:"archived,omitempty"`
+	Description   *string  `json:"description,omitempty"`
 	Rating        *int     `json:"rating,omitempty"` // 0 clears it
 	TakenAt       *string  `json:"taken_at,omitempty"`
 	Lat           *float64 `json:"lat,omitempty"`

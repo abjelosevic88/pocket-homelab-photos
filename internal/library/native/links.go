@@ -44,10 +44,10 @@ const (
 
 // Share is an open shared link (the public pages, internal/server/share.go).
 type Share struct {
-	ID, Kind, AlbumID, Label, AlbumName string
-	Owner                               int64
-	nonce, passHash                     string
-	Expires                             time.Time
+	ID, Kind, AlbumID, Label, AlbumName      string
+	Owner                                    int64
+	nonce, passHash                          string
+	Expires                                  time.Time
 	AllowDownload, AllowUpload, ShowMetadata bool
 }
 
