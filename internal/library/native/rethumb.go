@@ -3,6 +3,7 @@ package native
 import (
 	"context"
 	"os"
+	"strings"
 	"time"
 )
 
@@ -14,7 +15,7 @@ const thumbsGen = "2"
 
 const (
 	setThumbsGen    = "library:thumbs_gen"
-	setThumbsCursor = "library:thumbs_cursor" // the last photo done, so a restart goes on from there
+	setThumbsCursor = "library:thumbs_cursor" // the last photo done ("date|id"), so a restart goes on from there
 )
 
 func (s *Service) setting(ctx context.Context, key string) string {
@@ -37,24 +38,29 @@ func (s *Service) remakeThumbs(ctx context.Context) (int, bool) {
 	if s.setting(ctx, setThumbsGen) == thumbsGen {
 		return 0, true
 	}
-	cursor, made, failed := s.setting(ctx, setThumbsCursor), 0, 0
+	// newest first: what people look at first is sharp first. The cursor is "date|id" of the last one done.
+	at, last, made, failed := "\uffff", "", 0, 0
+	if a, b, ok := strings.Cut(s.setting(ctx, setThumbsCursor), "|"); ok {
+		at, last = a, b
+	}
 	for {
 		if ctx.Err() != nil || s.quiet.Load() {
 			return made, false
 		}
 		type item struct {
-			id    string
-			owner int64
+			id, at string
+			owner  int64
 		}
 		var batch []item
-		rows, err := s.r.QueryContext(ctx, `SELECT id, owner_id FROM native_assets WHERE thumb_at<>'' AND id>? ORDER BY id LIMIT 200`, cursor)
+		rows, err := s.r.QueryContext(ctx, `SELECT id, sort_at, owner_id FROM native_assets WHERE thumb_at<>'' AND (sort_at, id) < (?, ?)
+			ORDER BY sort_at DESC, id DESC LIMIT 200`, at, last)
 		if err != nil {
 			s.log.Warn("library: thumbnails made again", "error", err)
 			return made, false
 		}
 		for rows.Next() {
 			var it item
-			if rows.Scan(&it.id, &it.owner) == nil {
+			if rows.Scan(&it.id, &it.at, &it.owner) == nil {
 				batch = append(batch, it)
 			}
 		}
@@ -80,9 +86,9 @@ func (s *Service) remakeThumbs(ctx context.Context) (int, bool) {
 			} else {
 				made++
 			}
-			cursor = it.id
+			at, last = it.at, it.id
 		}
-		s.setSetting(ctx, setThumbsCursor, cursor)
+		s.setSetting(ctx, setThumbsCursor, at+"|"+last)
 		if failed > 0 {
 			s.Kick()
 		}
