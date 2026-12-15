@@ -2,7 +2,7 @@
 import { PHOTOS } from './api'
 import type { Asset } from './types'
 
-/** Thumbnail ("thumbnail" ≈ 250px, "preview" ≈ 1440px) of an asset, edits applied. */
+/** Thumbnail ("thumbnail" ≈ 400px on its short side, "preview" ≈ 1440px) of an asset, edits applied. */
 export function thumb(a: Asset | string, size: 'thumbnail' | 'preview' | 'fullsize' = 'thumbnail', edited = true) {
   const id = typeof a === 'string' ? a : a.id
   const c = typeof a === 'string' ? '' : '&c=' + encodeURIComponent(a.thumbhash || '')

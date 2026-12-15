@@ -44,6 +44,9 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved,
   const [contrast, setContrast] = useState(0)
   const [saturation, setSaturation] = useState(0)
   const [imageVersion, setImageVersion] = useState(0)
+  // a video that didn't play: its playable copy may still be on its way (then it starts when it is there)
+  const [videoTry, setVideoTry] = useState(0)
+  const [videoWait, setVideoWait] = useState('')
   const [live, setLive] = useState(false)
   const [desc, setDesc] = useState('')
   const [editDate, setEditDate] = useState(false)
@@ -56,6 +59,8 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved,
   const [hi, setHi] = useState<string | null>(null)
   const hiTried = useRef(false)
   const current = useRef(asset.id); current.current = asset.id
+  const videoId = live && detail.live_video_id ? detail.live_video_id : asset.id
+  const videoIdRef = useRef(videoId); videoIdRef.current = videoId
   const canEdit = !isVideo(detail) && !detail.trashed && edits.status === 'ok'
   const go = (d: number) => { if (!editing) setIndex(Math.max(0, Math.min(assets.length - 1, index + d))) }
   const zoomable = !editing && !live && !isVideo(detail)
@@ -71,6 +76,18 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved,
     photos.asset(asset.id).then(a => { if (live) { setDetail(a); setDesc(a.description || '') } }).catch(e => { if (live) setError(errMsg(e)) })
     return () => { live = false }
   }, [asset.id]) // eslint-disable-line react-hooks/exhaustive-deps
+  // A video whose playable copy is being made: ask until it is there, then play it.
+  useEffect(() => {
+    if (!videoWait) return
+    if (videoWait !== videoId) { setVideoWait(''); return }
+    const t = setInterval(() => {
+      photos.videoState(videoWait).then(st => {
+        if (st.state === 'ready') { setVideoWait(''); setVideoTry(n => n + 1) }
+        else if (st.state === 'failed') { setVideoWait(''); setError(`This video couldn't be made playable for browsers${st.error ? ': ' + st.error : ''}. Download the original to watch it.`) }
+      }).catch(() => {})
+    }, 4000)
+    return () => clearInterval(t)
+  }, [videoWait, videoId])
   // Zoomed past what the preview holds: load the full-size image (the library's web-safe full resolution, then the
   // original if that is something a browser can show), and swap it in once it has loaded.
   useEffect(() => {
@@ -189,6 +206,7 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved,
         <a className="vbtn" href={original(asset.id)} download={detail.name} aria-label="Download original" title="Download original"><Icon name="download" size={19} /></a>
         <button type="button" className="vbtn" aria-label={detail.trashed ? 'Delete permanently' : 'Move to recently deleted'} title={detail.trashed ? 'Delete permanently' : 'Delete'} onClick={() => setConfirm(true)}><Icon name="trash" size={19} /></button>
       </header>
+      {videoWait === videoId && !error && <div className="viewer-error" role="status"><Icon name="info" size={15} /><span className="grow">This video is being made playable for browsers. It starts here as soon as it is ready; the original can be downloaded meanwhile.</span></div>}
       {error && <div className="viewer-error" role="alert"><Icon name="alert" size={15} /><span className="grow">{error}</span><button type="button" className="vbtn sm" aria-label="Dismiss" onClick={() => setError('')}><Icon name="x" size={15} /></button></div>}
       <div className="viewer-body">
         <div ref={pz.stage} className={`viewer-stage${pz.zoomed ? ' zoomed' : ''}${pz.dragging ? ' dragging' : ''}`} {...pz.handlers}
@@ -196,8 +214,17 @@ export function Viewer({ assets, index, setIndex, onClose, onUpdated, onRemoved,
           onTouchEnd={zoomable ? undefined : e => { const d = e.changedTouches[0].clientX - touch.current; if (Math.abs(d) > 70) go(d < 0 ? 1 : -1) }}>
           {!editing && index > 0 && <button type="button" className="viewer-nav prev" aria-label="Previous photo" onClick={() => go(-1)}><Icon name="chevron-left" size={26} /></button>}
           {isVideo(detail) || live ? (
-            <video key={asset.id + String(live)} src={playback(live && detail.live_video_id ? detail.live_video_id : asset.id)} poster={thumb(detail, 'preview')} controls autoPlay playsInline
-              onError={() => setError('This video could not be played. Try downloading the original.')} />
+            <video key={asset.id + String(live) + videoTry} src={playback(videoId) + (videoTry ? '?try=' + videoTry : '')} poster={thumb(detail, 'preview')} controls autoPlay playsInline
+              onError={() => {
+                const id = videoId
+                photos.videoState(id).then(st => {
+                  if (id !== videoIdRef.current) return
+                  if (st.state === 'preparing') setVideoWait(id)
+                  else setError(st.state === 'failed'
+                    ? `This video couldn't be made playable for browsers${st.error ? ': ' + st.error : ''}. Download the original to watch it.`
+                    : 'This video could not be played here. Try downloading the original.')
+                }).catch(() => { if (id === videoIdRef.current) setError('This video could not be played. Try downloading the original.') })
+              }} />
           ) : (
             <img key={asset.id + imageVersion} ref={pz.img} className={editing ? 'editing' : 'pz'} src={(!editing && hi) || thumb(detail, 'preview', !editing) + '&v=' + imageVersion}
               alt={detail.description || detail.name || 'Photo'} draggable={false}

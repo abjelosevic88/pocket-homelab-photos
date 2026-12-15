@@ -210,6 +210,20 @@ type Sidecar struct {
 	Same bool `json:"same"`
 }
 
+// VideoState says whether a video plays in a browser yet.
+type VideoState struct {
+	// State is "ready" (it plays: as it is, or its playable copy is made),
+	// "preparing" (the copy is being made) or "failed" (it couldn't be made).
+	State string `json:"state"`
+	Error string `json:"error,omitempty"` // why it failed, or why the last try did
+}
+
+// VideoStater is a library that makes playable copies of videos itself and
+// can say how far one is (the Pocket library).
+type VideoStater interface {
+	VideoState(ctx context.Context, id string) (*VideoState, error)
+}
+
 // Library is one person's library through a driver. Every call is made as that
 // person: a driver never shows them what isn't theirs or shared with them.
 type Library interface {

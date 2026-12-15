@@ -61,6 +61,7 @@ func (s *Server) photosRoutes(r chi.Router) {
 		r.Get("/photos/assets/{id}/thumbnail", s.handleLibMedia)
 		r.Get("/photos/assets/{id}/original", s.handleLibMedia)
 		r.Get("/photos/assets/{id}/video", s.handleLibMedia)
+		r.Get("/photos/assets/{id}/video/state", s.handleLibVideoState)
 		r.Get("/photos/assets/{id}/edits", s.handleLibEdits)
 		r.Put("/photos/assets/{id}/edits", s.handleLibSetEdits)
 		r.Delete("/photos/assets/{id}/edits", s.handleLibClearEdits)
@@ -512,6 +513,32 @@ func (s *Server) handleLibPatch(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	writeJSON(w, 200, a)
+}
+
+// handleLibVideoState says whether a video plays in a browser yet: "ready",
+// "preparing" (its playable copy is being made; asking puts it first) or
+// "failed" with the reason. A player asks when the video didn't play. An
+// Immich library makes its copies itself and is always "ready" here.
+func (s *Server) handleLibVideoState(w http.ResponseWriter, r *http.Request) {
+	id := idOf(w, r)
+	if id == "" {
+		return
+	}
+	l := s.lib(w, r)
+	if l == nil {
+		return
+	}
+	vs, ok := l.(library.VideoStater)
+	if !ok {
+		writeJSON(w, 200, library.VideoState{State: "ready"})
+		return
+	}
+	st, err := vs.VideoState(r.Context(), id)
+	if err != nil {
+		s.libFail(w, r, err)
+		return
+	}
+	writeJSON(w, 200, st)
 }
 
 // handleLibMedia is a photo's picture (?size=thumbnail|preview|fullsize, &edited=false for the

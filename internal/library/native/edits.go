@@ -312,7 +312,7 @@ func (s *Service) renderEdits(ctx context.Context, a *row, plan []library.Edit) 
 		return fail(err)
 	}
 	thumb := s.abs(thumbPath(a.Owner, a.ID, "thumbnail-edited"))
-	if err := s.renderTo(ctx, full, thumb, thumbSize); err != nil {
+	if err := s.renderThumb(ctx, full, thumb); err != nil {
 		return fail(err)
 	}
 	return thumbhashOf(thumb), nil

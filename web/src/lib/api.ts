@@ -56,6 +56,8 @@ export const photos = {
   map: (signal?: AbortSignal) => api.get<MapMarker[]>(`${PHOTOS}/map`, signal),
   memories: (signal?: AbortSignal) => api.get<Memory[]>(`${PHOTOS}/memories`, signal),
   asset: (id: string, signal?: AbortSignal) => api.get<Asset>(`${PHOTOS}/assets/${id}`, signal),
+  /** Whether a video plays in a browser yet: asked when it didn't. */
+  videoState: (id: string) => api.get<{ state: 'ready' | 'preparing' | 'failed'; error?: string }>(`${PHOTOS}/assets/${id}/video/state`),
   update: (id: string, p: { favorite?: boolean; archived?: boolean; description?: string; rating?: number; taken_at?: string; lat?: number; lon?: number; clear_location?: boolean }) => api.patch<Asset>(`${PHOTOS}/assets/${id}`, p),
   updateMany: (ids: string[], p: { favorite?: boolean; archived?: boolean }) => api.patch<void>(`${PHOTOS}/assets`, { ids, ...p }),
   trash: (ids: string[], force = false) => api.post<void>(`${PHOTOS}/assets/trash`, { ids, force }),

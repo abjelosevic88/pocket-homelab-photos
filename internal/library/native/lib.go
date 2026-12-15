@@ -732,6 +732,48 @@ func (l *Lib) Media(ctx context.Context, id string, kind library.MediaKind, o li
 	return l.s.media(ctx, a, kind, o.Edited)
 }
 
+// VideoState says whether a video plays in a browser yet: until its playable
+// copy is made (an HEVC or HDR video, a QuickTime file) the original is what
+// a player gets, and many browsers can't play that.
+func (l *Lib) VideoState(ctx context.Context, id string) (*library.VideoState, error) {
+	a, err := l.asset(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	if a.Kind != "video" {
+		return nil, library.Errorf(library.ErrNotFound, "not a video")
+	}
+	return l.s.videoState(ctx, a), nil
+}
+
+func (s *Service) videoState(ctx context.Context, a *row) *library.VideoState {
+	if a.VideoAt != "" {
+		return &library.VideoState{State: "ready"}
+	}
+	if s.tools.ffmpeg == "" || s.tools.ffprobe == "" {
+		return &library.VideoState{State: "failed", Error: "ffmpeg is not installed on the server"}
+	}
+	var state, msg string
+	err := s.r.QueryRowContext(ctx, `SELECT state, error FROM native_jobs WHERE kind='video' AND asset_id=?`, a.ID).Scan(&state, &msg)
+	if err == nil && state == "failed" {
+		return &library.VideoState{State: "failed", Error: msg}
+	}
+	s.hurryVideo(ctx, a.ID)
+	return &library.VideoState{State: "preparing", Error: msg}
+}
+
+// hurryVideo puts a video's waiting work first (reading it, then making its
+// playable copy): someone opened it.
+func (s *Service) hurryVideo(ctx context.Context, id string) {
+	res, err := s.w.ExecContext(ctx, `UPDATE native_jobs SET run_after='' WHERE asset_id=? AND kind IN ('metadata','video') AND state='queued' AND run_after<>''`, id)
+	if err != nil {
+		return
+	}
+	if n, _ := res.RowsAffected(); n > 0 {
+		s.Kick()
+	}
+}
+
 // media opens a file of an asset the caller may see: its original, playable
 // video or a picture (the edited one when it has edits and edited is true).
 func (s *Service) media(ctx context.Context, a *row, kind library.MediaKind, edited bool) (*library.Media, error) {
@@ -760,6 +802,8 @@ func (s *Service) media(ctx context.Context, a *row, kind library.MediaKind, edi
 		rel, mime = a.Path, a.Mime
 		if a.Encoded != "" {
 			rel, mime = a.Encoded, "video/mp4"
+		} else if a.VideoAt == "" {
+			s.hurryVideo(ctx, a.ID) // not looked at yet: someone is waiting to watch it
 		}
 		if mime == "video/quicktime" {
 			mime = "video/mp4" // browsers play an H.264 QuickTime file when told it is MP4

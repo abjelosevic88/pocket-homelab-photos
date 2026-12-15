@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"image"
 	_ "image/jpeg"
+	"math"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -22,9 +23,41 @@ import (
 
 // The pictures made of every photo and video.
 const (
-	thumbSize   = 250  // a WebP for the timeline
+	// A WebP for the timeline, 400 px on its short side: a tile of the grid is
+	// that many screen pixels on a phone and on a Retina screen. Until 0.29.0
+	// it was 250 px on the long side (188 px high for a landscape photo) and
+	// looked soft there.
+	thumbShort  = 400
+	thumbLong   = 1000 // ... and no longer than this (panoramas)
 	previewSize = 1440 // a JPEG for the viewer: also what a HEIC or RAW looks like in a browser
 )
+
+// thumbBox is the size of the timeline's thumbnail of a picture w by h:
+// thumbShort on its short side, at most thumbLong on the long one, never
+// larger than the picture.
+func thumbBox(w, h int) (int, int) {
+	if w <= 0 || h <= 0 {
+		return thumbShort, thumbShort
+	}
+	f := math.Min(1, math.Min(float64(thumbShort)/float64(min(w, h)), float64(thumbLong)/float64(max(w, h))))
+	return max(1, int(math.Round(float64(w)*f))), max(1, int(math.Round(float64(h)*f)))
+}
+
+// renderThumb makes the timeline's thumbnail (dst) of an upright picture (a preview, an edited picture).
+func (s *Service) renderThumb(ctx context.Context, src, dst string) error {
+	w, h := 0, 0
+	if f, err := os.Open(src); err == nil {
+		if c, _, err := image.DecodeConfig(f); err == nil {
+			w, h = c.Width, c.Height
+		}
+		f.Close()
+	}
+	if w == 0 { // not a format Go reads: the long side then
+		return s.renderTo(ctx, src, dst, thumbShort)
+	}
+	w, h = thumbBox(w, h)
+	return s.renderBox(ctx, src, dst, w, h)
+}
 
 // thumbPath is where a picture of an asset is kept (relative to LIBRARY_DIR).
 func thumbPath(owner int64, id, size string) string {
@@ -178,10 +211,16 @@ func rawByName(name string) bool {
 // renderTo writes a picture of at most size pixels (the longer side), upright,
 // into dst (by its extension: .webp or .jpg), beside and then renamed.
 func (s *Service) renderTo(ctx context.Context, src, dst string, size int) error {
+	return s.renderBox(ctx, src, dst, size, size)
+}
+
+// renderBox is renderTo for a picture that fits in w by h.
+func (s *Service) renderBox(ctx context.Context, src, dst string, w, h int) error {
 	if err := os.MkdirAll(filepath.Dir(dst), 0o750); err != nil {
 		return err
 	}
-	tmp := dst + ".part" + filepath.Ext(dst)
+	// its own name: the same picture may be made twice at once (a job and the remake of old thumbnails)
+	tmp := dst + ".part-" + randomHex(4) + filepath.Ext(dst)
 	defer os.Remove(tmp)
 	if s.tools.vips != "" {
 		opts := "[Q=80,strip]"
@@ -189,7 +228,7 @@ func (s *Service) renderTo(ctx context.Context, src, dst string, size int) error
 			opts = "[Q=75,strip]"
 		}
 		// shrink-on-load keeps memory near the output size; --size WxH> never enlarges
-		if _, err := run(ctx, 3*time.Minute, s.tools.vips, src, "--size", fmt.Sprintf("%dx%d>", size, size), "--export-profile", "srgb", "-o", tmp+opts); err != nil {
+		if _, err := run(ctx, 3*time.Minute, s.tools.vips, src, "--size", fmt.Sprintf("%dx%d>", w, h), "--export-profile", "srgb", "-o", tmp+opts); err != nil {
 			return err
 		}
 	} else {
@@ -198,7 +237,7 @@ func (s *Service) renderTo(ctx context.Context, src, dst string, size int) error
 		if err != nil {
 			return err
 		}
-		b, err := cloud.Render(f, size, 0, 80)
+		b, err := cloud.Render(f, max(w, h), 0, 80)
 		f.Close()
 		if err != nil {
 			return fmt.Errorf("can't make a picture of this format without libvips: %w", err)

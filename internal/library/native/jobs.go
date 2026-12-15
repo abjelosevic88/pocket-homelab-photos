@@ -70,6 +70,18 @@ func (s *Service) Start(ctx context.Context) {
 	}
 	go s.mlWatch(ctx)
 	go s.upkeep(ctx)
+	go func() { // thumbnails of an older kind, made again (rethumb.go)
+		for {
+			if _, done := s.remakeThumbs(ctx); done {
+				return
+			}
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(10 * time.Minute):
+			}
+		}
+	}()
 	s.log.Info("Pocket library", "dir", s.dir, "workers", fmt.Sprintf("metadata %d, pictures %d, video %d", s.work.Metadata, s.work.Thumbnail, s.work.Video),
 		"vipsthumbnail", s.tools.vips != "", "exiftool", s.tools.exiftool != "", "ffmpeg", s.tools.ffmpeg != "")
 }
@@ -164,7 +176,7 @@ func (s *Service) runOne(ctx context.Context, kind string) (bool, error) {
 	var asset string
 	var attempts int
 	err := s.w.QueryRowContext(ctx, `UPDATE native_jobs SET state='running', attempts=attempts+1, updated_at=?
-		WHERE id = (SELECT id FROM native_jobs WHERE kind=? AND state='queued' AND run_after<=? ORDER BY id LIMIT 1)
+		WHERE id = (SELECT id FROM native_jobs WHERE kind=? AND state='queued' AND run_after<=? ORDER BY run_after<>'', id LIMIT 1)
 		RETURNING id, asset_id, attempts`, now, kind, now).Scan(&id, &asset, &attempts)
 	if errors.Is(err, sql.ErrNoRows) {
 		return false, nil
@@ -815,7 +827,7 @@ func (s *Service) doThumbnail(ctx context.Context, a *row) error {
 		return err
 	}
 	thumb := s.abs(thumbPath(a.Owner, a.ID, "thumbnail"))
-	if err := s.renderTo(ctx, preview, thumb, thumbSize); err != nil {
+	if err := s.renderThumb(ctx, preview, thumb); err != nil {
 		return err
 	}
 	hash := thumbhashOf(thumb)
