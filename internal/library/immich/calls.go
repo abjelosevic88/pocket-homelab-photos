@@ -711,10 +711,17 @@ func (l *Lib) ShareAlbum(ctx context.Context, id string, m library.MemberInput) 
 }
 
 func (l *Lib) UnshareAlbum(ctx context.Context, id, email string) error {
-	uid := "me"
-	if me, err := l.Me(ctx); err != nil {
+	// Leaving on your own: the real id, not "me" (Immich 4.0 no longer takes "me" in this path).
+	var me struct {
+		ID    string `json:"id"`
+		Email string `json:"email"`
+	}
+	if err := l.call(ctx, http.MethodGet, "/users/me", nil, &me, "read your account", false); err != nil {
 		return err
-	} else if !strings.EqualFold(me.Email, strings.TrimSpace(email)) {
+	}
+	uid := me.ID
+	if !strings.EqualFold(me.Email, strings.TrimSpace(email)) {
+		var err error
 		if uid, err = l.userByEmail(ctx, email); err != nil {
 			return library.ErrNotFound
 		}

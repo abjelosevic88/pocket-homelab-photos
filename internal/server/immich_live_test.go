@@ -6,7 +6,6 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
-	"image/jpeg"
 	"io/fs"
 	"log/slog"
 	"net/http"
@@ -328,14 +327,16 @@ func TestLiveImmich(t *testing.T) {
 			t.Fatalf("the second person sees the first's faces: %s", w.Body)
 		}
 
-		// duplicates: the lake saved again at a lower quality is found by Immich's duplicate detection
+		// duplicates: the lake with a JPEG comment added (same pixels, other bytes, so not the same
+		// checksum) is found by Immich's duplicate detection. A re-encoded copy no longer works: under
+		// Immich 4.0's SigLIP2 model it sits just past the 0.01 default (0.0101 at JPEG 70).
 		data, _ := fs.ReadFile(media, "lake.jpg")
-		img, err := jpeg.Decode(bytes.NewReader(data))
-		if err != nil {
-			t.Fatal(err)
-		}
+		comment := []byte("pocket photos duplicate test")
 		var buf bytes.Buffer
-		_ = jpeg.Encode(&buf, img, &jpeg.Options{Quality: 70})
+		buf.Write(data[:2]) // SOI
+		buf.Write([]byte{0xFF, 0xFE, byte((len(comment) + 2) >> 8), byte(len(comment) + 2)})
+		buf.Write(comment)
+		buf.Write(data[2:])
 		when := time.Date(2024, 6, 14, 18, 20, 5, 0, time.UTC)
 		cp, err := lib1.Upload(ctx, library.Upload{Name: "lake-copy.jpg", Body: bytes.NewReader(buf.Bytes()), Taken: when, Modified: when})
 		if err != nil || cp.Duplicate {
